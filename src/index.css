@@ -58,8 +58,8 @@
   }
 
   body {
-    background-color: #EDF2EE;
-    color: #111827;
+    background-color: #E7EEE9;
+    color: #13211B;
     transition: background-color 0.2s ease, color 0.2s ease;
   }
 
@@ -189,9 +189,9 @@ body.zaven-modal-open .zaven-desktop-cart {
   padding-right: 1rem;
 }
 
-.checkout-page :is(input, textarea, select, button, [tabindex]) {
-  scroll-margin-top: 5.5rem;
-  scroll-margin-bottom: 1rem;
+.checkout-page :is(h1, h2, h3, form, section, label, input, textarea, select, button, [tabindex], [data-checkout-section]) {
+  scroll-margin-top: calc(var(--zaven-store-header-height, 6rem) + 0.75rem);
+  scroll-margin-bottom: calc(6.75rem + env(safe-area-inset-bottom));
 }
 
 @media (min-width: 390px) {
@@ -469,94 +469,103 @@ html.dark .hover\:bg-gray-100:hover {
 
 .checkout-transfer-amount-panel {
   border-color: #C89D54;
-  background: #0B1512 !important;
-  color: #FFFFFF !important;
+  background-color: #0F3D2E;
+  color: #F3F7F5;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .checkout-transfer-amount-label {
-  color: #F3F7F5 !important;
+  color: #E7F1ED;
   overflow-wrap: anywhere;
 }
 
 .checkout-transfer-amount-value {
-  color: #54E1CE !important;
+  color: #71E2D0;
   overflow-wrap: anywhere;
 }
 
-html.dark .checkout-transfer-amount-panel {
-  border-color: #C89D54;
-  background: #0B1512 !important;
-  color: #F3F4F6;
+/* Shared daylight surfaces stay low-specificity so interaction utilities win. */
+:where(html:not(.dark)) .bg-white {
+  background-color: #F6F8F5;
 }
 
-html.dark .checkout-transfer-amount-label {
-  color: #F3F7F5;
+:where(html:not(.dark)) .bg-white\/95 {
+  background-color: rgba(246, 248, 245, 0.95);
 }
 
-/* Admin inventory cards use a soft green-gray surface in daylight mode to
-   reduce the large pure-white blocks while keeping text contrast intact. */
-.admin-products-page .bg-white {
-  background-color: #F1F5F2;
+:where(html:not(.dark)) .bg-white\/90 {
+  background-color: rgba(246, 248, 245, 0.9);
 }
 
-.admin-products-page .bg-\[\#F8F9FA\] {
-  background-color: #E9F0EC;
+:where(html:not(.dark)) .bg-gray-50,
+:where(html:not(.dark)) .bg-gray-50\/80,
+:where(html:not(.dark)) .bg-surface-subtle,
+:where(html:not(.dark)) .bg-\[\#F8F9FA\] {
+  background-color: #ECF2EE;
 }
 
-html.dark .checkout-transfer-amount-value {
-  color: #FFFFFF;
-}
-
-html:not(.dark) .bg-white {
-  background-color: #F2F5F0;
-}
-
-html:not(.dark) .bg-white\/95 {
-  background-color: rgba(242, 245, 240, 0.95);
-}
-
-html:not(.dark) .bg-white\/90 {
-  background-color: rgba(242, 245, 240, 0.9);
-}
-
-html:not(.dark) .bg-gray-50,
-html:not(.dark) .bg-surface-subtle {
-  background-color: #E7EEE9;
-}
-
-html:not(.dark) .bg-gray-100 {
+:where(html:not(.dark)) .bg-gray-100 {
   background-color: #E1EAE4;
 }
 
-html:not(.dark) .border-gray-100,
-html:not(.dark) .border-gray-200,
-html:not(.dark) .border-gray-300 {
-  border-color: #D1DDD5;
+:where(html:not(.dark)) .hover\:bg-gray-50:hover,
+:where(html:not(.dark)) .hover\:bg-gray-50\/80:hover {
+  background-color: #E5EDE8;
 }
 
-html:not(.dark) .text-gray-500 {
-  color: #58685F;
+:where(html:not(.dark)) .hover\:bg-gray-100:hover {
+  background-color: #DBE5DF;
 }
 
-html:not(.dark) input::placeholder,
-html:not(.dark) textarea::placeholder {
-  color: #526259;
+:where(html:not(.dark)) .border-gray-100 {
+  border-color: #DCE6DF;
+}
+
+:where(html:not(.dark)) .border-gray-200,
+:where(html:not(.dark)) .border-gray-200\/80 {
+  border-color: #CBD8CF;
+}
+
+:where(html:not(.dark)) .border-gray-300 {
+  border-color: #B6C7BC;
+}
+
+:where(html:not(.dark)) .divide-gray-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #DCE6DF;
+}
+
+:where(html:not(.dark)) .divide-gray-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #CBD8CF;
+}
+
+:where(html:not(.dark)) .text-gray-900 {
+  color: #13211B;
+}
+
+:where(html:not(.dark)) .text-gray-800 {
+  color: #1F3028;
+}
+
+:where(html:not(.dark)) .text-gray-700 {
+  color: #2D3F36;
+}
+
+:where(html:not(.dark)) .text-gray-600 {
+  color: #42564C;
+}
+
+:where(html:not(.dark)) .text-gray-500 {
+  color: #4E6258;
+}
+
+:where(html:not(.dark)) .text-gray-400 {
+  color: #5D7066;
+}
+
+:where(html:not(.dark)) input::placeholder,
+:where(html:not(.dark)) textarea::placeholder {
+  color: #4E6258;
   opacity: 1;
-}
-
-html:not(.dark) .checkout-transfer-amount-panel {
-  /* Keep the transfer amount card dark in daylight mode too. A pale surface
-     made the mint amount and its label difficult to read on mobile. */
-  background: #0B1512 !important;
-  border-color: #C89D54;
-}
-
-html:not(.dark) .checkout-transfer-amount-label {
-  color: #F3F7F5 !important;
-}
-
-html:not(.dark) .checkout-transfer-amount-value {
-  color: #54E1CE !important;
 }
 
 /* Keep Cyrillic text consistent with the reader's local UI font. */

@@ -33,6 +33,7 @@ export const StoreFooter: React.FC = () => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [isSubmittingInquiry, setIsSubmittingInquiry] = useState(false);
+  const [inquirySentSuccess, setInquirySentSuccess] = useState(false);
 
   // Requirement 8: Collapsible mobile footer link groups (Closed by default on mobile)
   const [openMobileGroup, setOpenMobileGroup] = useState<
@@ -53,6 +54,7 @@ export const StoreFooter: React.FC = () => {
     setSubject('');
     setMessage('');
     setError('');
+    setInquirySentSuccess(false);
     setIsInquiryModalOpen(true);
   };
 
@@ -82,6 +84,7 @@ export const StoreFooter: React.FC = () => {
         message,
       });
       if (result.ok) {
+        setInquirySentSuccess(true);
         setIsInquiryModalOpen(false);
       } else {
         setError(result.error || 'Murojaat yuborilmadi. Qayta urinib koʻring.');
@@ -138,6 +141,11 @@ export const StoreFooter: React.FC = () => {
               <span>{t('footer.sendInquiryBtn')}</span>
             </button>
           </div>
+          {inquirySentSuccess && (
+            <p role="status" className="mt-2 text-xs font-semibold text-emerald-200">
+              Murojaatingiz yuborildi. Tez orada siz bilan bogʻlanamiz.
+            </p>
+          )}
         </div>
 
         {/* Mobile Collapsible Link Groups / Desktop 3-Column Grid */}

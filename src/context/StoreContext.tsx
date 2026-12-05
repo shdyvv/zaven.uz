@@ -66,9 +66,16 @@ interface StoreContextType {
   storeSettings: StoreSettings;
   adminUsers: AdminUser[];
   isSyncingSupabase: boolean;
+  hasLoadedCatalogProducts: boolean;
   isCustomerAuthRestoring: boolean;
   customerAuthRestoreFailed: boolean;
+  hasVerifiedAuthSession: boolean;
+  customerAuthError: string | null;
+  customerProfileSyncError: string | null;
+  clearCustomerAuthError: () => void;
+  retryCustomerProfileSync: () => Promise<StoreSaveResult>;
   isCartHydrating: boolean;
+  isResolvingCartProducts: boolean;
 
   cart: CartItem[];
   favoriteIds: string[];
@@ -88,7 +95,7 @@ interface StoreContextType {
   clearFavorites: () => void;
   recordRecentlyViewed: (productId: string) => void;
 
-  syncVerifiedCustomerFromAuthUser: (user: SupabaseUser) => Promise<void>;
+  syncVerifiedCustomerFromAuthUser: (user: SupabaseUser) => Promise<StoreSaveResult>;
   signInCustomerDemo: (phone: string, fullName?: string) => void;
   signOutCustomer: () => Promise<void>;
   updateCustomerProfile: (
@@ -309,6 +316,33 @@ const mergeCartItems = (...carts: CartItem[][]): CartItem[] => {
     productId,
     quantity,
   }));
+};
+
+const capCartItemsToLoadedStock = (
+  items: CartItem[],
+  catalog: Product[]
+): CartItem[] => {
+  if (catalog.length === 0) return items;
+  const byId = new Map(catalog.map((product) => [product.id, product]));
+  let changed = false;
+  const next = items.map((item) => {
+    const product = byId.get(item.productId);
+    if (!product || product.stock <= 0) return item;
+    const quantity = Math.min(product.stock, item.quantity);
+    if (quantity === item.quantity) return item;
+    changed = true;
+    return { ...item, quantity };
+  });
+  return changed ? next : items;
+};
+
+const clearGuestCartStorageKey = (guestKey: string): boolean => {
+  try {
+    localStorage.removeItem(guestKey);
+    return true;
+  } catch {
+    return saveCartForKey(guestKey, []);
+  }
 };
 
 function mapRowToCategory(row: Record<string, unknown>): Category {
@@ -687,20 +721,36 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<boolean>(isSupabaseConfigured);
   const [customerAuthRestoreFailed, setCustomerAuthRestoreFailed] =
     useState<boolean>(false);
+  const [hasVerifiedAuthSession, setHasVerifiedAuthSession] =
+    useState<boolean>(false);
+  const [customerAuthError, setCustomerAuthError] = useState<string | null>(null);
+  const [customerProfileSyncError, setCustomerProfileSyncError] = useState<string | null>(null);
   const [isCartHydrating, setIsCartHydrating] =
     useState<boolean>(isSupabaseConfigured);
+  const [hasLoadedCatalogProducts, setHasLoadedCatalogProducts] =
+    useState<boolean>(!isSupabaseConfigured);
+  const [isResolvingCartProducts, setIsResolvingCartProducts] =
+    useState<boolean>(false);
   const authRestoreCompleteRef = useRef(!isSupabaseConfigured);
   const privateSyncVersion = useRef(0);
   const sessionIdentity = useRef<string | null>(null);
   const settingsVersion = useRef<string | null | undefined>(undefined);
   const customersRef = useRef(customers);
   customersRef.current = customers;
-  const customerSyncInFlightRef = useRef(new Map<string, Promise<void>>());
+  const currentCustomerRef = useRef(currentCustomer);
+  currentCustomerRef.current = currentCustomer;
+  const customerSyncInFlightRef = useRef(
+    new Map<string, Promise<StoreSaveResult>>()
+  );
   const favoriteOwnerKey = getFavoritesStorageKey(currentCustomer);
   const cartOwnerKey = getCartStorageKey(currentCustomer);
   const favoriteOwnerKeyRef = useRef(
     getFavoritesStorageKey(initialFavoriteOwner)
   );
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
+  const productsRef = useRef(products);
+  productsRef.current = products;
   const cartOwnerKeyRef = useRef(initialCartOwnerKey);
   const skipCartSaveRef = useRef(false);
   const pendingGuestCartMigrationRef = useRef<{
@@ -724,29 +774,56 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     cartOwnerKeyRef.current = cartOwnerKey;
-    skipCartSaveRef.current = true;
     const guestCartKey = `${CART_STORAGE_PREFIX}guest`;
     const movingGuestCart =
       previousCartOwnerKey === guestCartKey && cartOwnerKey !== guestCartKey;
-    let hasGuestCart = false;
+    let hasGuestStorageKey = false;
+    let storedGuestItems: CartItem[] = [];
     try {
-      hasGuestCart = localStorage.getItem(previousCartOwnerKey) !== null;
+      hasGuestStorageKey = localStorage.getItem(guestCartKey) !== null;
+      if (hasGuestStorageKey) {
+        storedGuestItems = loadCartForKey(guestCartKey, []);
+      }
     } catch {
-      // Cart state is still merged in memory if storage is unavailable.
+      // Fall back to the in-memory guest cart if storage cannot be read.
     }
 
-    const cartToMerge = movingGuestCart ? cart : [];
-    const nextCart = mergeCartItems(
-      loadCartForKey(cartOwnerKey, []),
-      cartToMerge
+    // Prefer in-memory guest items to avoid adding the persisted copy twice.
+    // Use storage when auth returns in a new tab with no in-memory guest cart.
+    const guestItemsToMerge = movingGuestCart
+      ? cartRef.current.length > 0
+        ? cartRef.current
+        : storedGuestItems
+      : [];
+    const nextCart = capCartItemsToLoadedStock(
+      mergeCartItems(loadCartForKey(cartOwnerKey, []), guestItemsToMerge),
+      productsRef.current
     );
-    pendingGuestCartMigrationRef.current =
-      movingGuestCart && hasGuestCart
-        ? { sourceKey: previousCartOwnerKey, targetKey: cartOwnerKey }
-        : null;
+    if (movingGuestCart) {
+      const persisted = saveCartForKey(cartOwnerKey, nextCart);
+      const needsGuestCleanup = hasGuestStorageKey || guestItemsToMerge.length > 0;
+      const guestCleanupSucceeded =
+        !needsGuestCleanup || clearGuestCartStorageKey(guestCartKey);
+      if (persisted && guestCleanupSucceeded) {
+        pendingGuestCartMigrationRef.current = null;
+      } else {
+        pendingGuestCartMigrationRef.current = {
+          sourceKey: guestCartKey,
+          targetKey: cartOwnerKey,
+        };
+      }
+    } else {
+      pendingGuestCartMigrationRef.current = null;
+    }
+    skipCartSaveRef.current = true;
     setCart(nextCart);
     setIsCartHydrating(false);
-  }, [cartOwnerKey, cart, isCartHydrating, isCustomerAuthRestoring]);
+  }, [cartOwnerKey, isCartHydrating, isCustomerAuthRestoring]);
+
+  useEffect(() => {
+    if (products.length === 0) return;
+    setCart((current) => capCartItemsToLoadedStock(current, products));
+  }, [products]);
 
   useEffect(() => {
     if (skipCartSaveRef.current) {
@@ -758,17 +835,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     const saved = saveCartForKey(cartOwnerKey, cart);
     const pendingMigration = pendingGuestCartMigrationRef.current;
     if (saved && pendingMigration?.targetKey === cartOwnerKey) {
-      try {
-        localStorage.removeItem(pendingMigration.sourceKey);
+      if (clearGuestCartStorageKey(pendingMigration.sourceKey)) {
         pendingGuestCartMigrationRef.current = null;
-      } catch {
-        // Keep the guest copy if it cannot be safely removed.
       }
     }
   }, [cartOwnerKey, cart, isCustomerAuthRestoring, isCartHydrating]);
   const [currentAdminRole, setCurrentAdminRole] = useState<AdminRole>('owner');
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>(isSupabaseConfigured ? [] : savedState?.adminUsers || ADMIN_USERS);
-  const [isSyncingSupabase, setIsSyncingSupabase] = useState<boolean>(false);
+  const [isSyncingSupabase, setIsSyncingSupabase] = useState<boolean>(isSupabaseConfigured);
   const [adminFeedback, setAdminFeedback] = useState<ToastMessage[]>([]);
 
   // Storefront notifications stay disabled. Admin actions keep their feedback
@@ -782,6 +856,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const removeAdminFeedback = useCallback((id: string) => {
     setAdminFeedback((current) => current.filter((message) => message.id !== id));
   }, []);
+
+  const clearCustomerAuthError = useCallback(() => setCustomerAuthError(null), []);
 
   const syncStoreSettingsPayloadToSupabase = useCallback(
     async (
@@ -839,14 +915,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const syncVerifiedCustomerFromAuthUser = useCallback(
-    async (user: SupabaseUser) => {
+    async (user: SupabaseUser): Promise<StoreSaveResult> => {
       const email = user.email?.trim().toLowerCase();
-      if (!email || !user.email_confirmed_at) return;
+      if (!email || !user.email_confirmed_at) {
+        return {
+          ok: false,
+          error: 'Hisobga kirish uchun avval elektron pochtangizni tasdiqlang.',
+        };
+      }
 
       const activeSync = customerSyncInFlightRef.current.get(user.id);
       if (activeSync) return activeSync;
 
-      const syncTask = (async () => {
+      const syncTask = (async (): Promise<StoreSaveResult> => {
         const metaFullName =
           typeof user.user_metadata?.full_name === 'string'
             ? user.user_metadata.full_name.trim()
@@ -861,42 +942,136 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             : undefined
         );
 
+        setHasVerifiedAuthSession(true);
         let persistedCustomer: Customer | undefined;
+
         if (isSupabaseConfigured && supabase) {
           try {
-            let profileResult = await supabase
+            const byAuthIdResult = await supabase
               .from('customers')
               .select('*')
               .eq('auth_user_id', user.id)
               .maybeSingle();
 
-            if (!profileResult.error && !profileResult.data) {
-              profileResult = await supabase
+            if (byAuthIdResult.error) {
+              const reason = getPersistenceErrorMessage(
+                byAuthIdResult.error,
+                'Profil sinxronizatsiyasi'
+              );
+              setCustomerProfileSyncError(reason);
+              setIsCartHydrating(false);
+              return { ok: false, error: reason };
+            }
+
+            let profileRow = byAuthIdResult.data;
+            if (!profileRow) {
+              const byEmailResult = await supabase
                 .from('customers')
                 .select('*')
                 .ilike('email', email)
                 .maybeSingle();
+              if (byEmailResult.error) {
+                const reason = getPersistenceErrorMessage(
+                  byEmailResult.error,
+                  'Profil sinxronizatsiyasi'
+                );
+                setCustomerProfileSyncError(reason);
+                setIsCartHydrating(false);
+                return { ok: false, error: reason };
+              }
+              profileRow = byEmailResult.data;
             }
 
-            if (!profileResult.error && profileResult.data) {
-              persistedCustomer = mapRowToCustomer(profileResult.data);
+            if (profileRow) {
+              persistedCustomer = mapRowToCustomer(profileRow);
               if (persistedCustomer.isBlocked || persistedCustomer.isDeleted) {
-                await supabase.auth.signOut();
+                const blockedReason =
+                  persistedCustomer.blockedReason ||
+                  'Hisobingizga kirish cheklangan. Doʻkon maʼmuriyatiga murojaat qiling.';
+                setCustomerAuthError(
+                  blockedReason
+                );
+                setCustomerProfileSyncError(null);
+                setHasVerifiedAuthSession(false);
+                await supabase.auth.signOut().catch(() => undefined);
                 setIsCartHydrating(true);
                 setCurrentCustomer(null);
-                addToast({
-                  type: 'error',
-                  title: 'Hisobingizga kirish cheklangan',
-                  description:
-                    persistedCustomer.blockedReason ||
-                    'Doʻkon maʼmuriyatiga murojaat qiling.',
-                });
-                return;
+                return { ok: false, error: blockedReason };
+              }
+
+              if (!persistedCustomer.authUserId || !persistedCustomer.emailVerified) {
+                const linkResult = await supabase
+                  .from('customers')
+                  .update({ auth_user_id: user.id, email_verified: true })
+                  .eq('id', persistedCustomer.id)
+                  .select('id')
+                  .maybeSingle();
+                if (linkResult.error || !linkResult.data?.id) {
+                  const reason = getPersistenceErrorMessage(
+                    linkResult.error || new Error('Profil qatori bog‘lanmadi.'),
+                    'Profil bogʻlanishi'
+                  );
+                  setCustomerProfileSyncError(reason);
+                  setIsCartHydrating(false);
+                  return { ok: false, error: reason };
+                } else {
+                  persistedCustomer = {
+                    ...persistedCustomer,
+                    authUserId: user.id,
+                    emailVerified: true,
+                  };
+                }
+              }
+            } else {
+              const initialCustomer: Customer = {
+                id: `cust-${user.id.slice(0, 8)}`,
+                authUserId: user.id,
+                fullName: metaFullName || email.split('@')[0] || 'Xaridor',
+                phone: metaPhone,
+                email,
+                emailVerified: true,
+                telegramUsername: metaTelegram,
+                addresses: [],
+                orderCount: 0,
+                totalSpent: 0,
+                createdAt: new Date().toISOString(),
+              };
+              const createResult = await supabase
+                .from('customers')
+                .insert(mapCustomerToRow(initialCustomer))
+                .select('*')
+                .maybeSingle();
+
+              if (createResult.error || !createResult.data) {
+                // A parallel login may have created the row after our lookup.
+                const retryLookup = await supabase
+                  .from('customers')
+                  .select('*')
+                  .eq('auth_user_id', user.id)
+                  .maybeSingle();
+                if (!retryLookup.error && retryLookup.data) {
+                  persistedCustomer = mapRowToCustomer(retryLookup.data);
+                } else {
+                  const reason = getPersistenceErrorMessage(
+                    createResult.error || retryLookup.error || new Error('Profil qatori qaytmadi.'),
+                    'Profil yaratish'
+                  );
+                  setCustomerProfileSyncError(reason);
+                  setIsCartHydrating(false);
+                  return { ok: false, error: reason };
+                }
+              } else {
+                persistedCustomer = mapRowToCustomer(createResult.data);
               }
             }
-          } catch {
-            // Keep the valid Auth session usable; explicit profile saves report
-            // database errors without forcing the customer to sign in again.
+          } catch (error) {
+            const reason = getPersistenceErrorMessage(
+              error,
+              'Profil sinxronizatsiyasi'
+            );
+            setCustomerProfileSyncError(reason);
+            setIsCartHydrating(false);
+            return { ok: false, error: reason };
           }
         }
 
@@ -929,7 +1104,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             persistedCustomer?.phone ||
             cachedCustomer?.phone ||
             metaPhone ||
-            '+998 90 000-00-00',
+            '',
           telegramUsername:
             persistedCustomer?.telegramUsername ||
             cachedCustomer?.telegramUsername ||
@@ -941,6 +1116,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         if (getCartStorageKey(merged) !== cartOwnerKeyRef.current) {
           setIsCartHydrating(true);
         }
+        setCustomerAuthError(null);
+        setCustomerProfileSyncError(null);
         setCurrentCustomer(merged);
         setCustomers((previous) => {
           const match = previous.find(
@@ -955,19 +1132,41 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
               )
             : [merged, ...previous];
         });
+        return { ok: true };
       })();
 
       customerSyncInFlightRef.current.set(user.id, syncTask);
       try {
-        await syncTask;
+        return await syncTask;
       } finally {
         if (customerSyncInFlightRef.current.get(user.id) === syncTask) {
           customerSyncInFlightRef.current.delete(user.id);
         }
       }
     },
-    [addToast]
+    []
   );
+
+  const retryCustomerProfileSync = useCallback(async (): Promise<StoreSaveResult> => {
+    if (!isSupabaseConfigured || !supabase) {
+      return { ok: false, error: 'Supabase ulanmagan.' };
+    }
+    try {
+      const { data, error } = await supabase.auth.getUser();
+      if (error || !data.user) {
+        const reason = error
+          ? getPersistenceErrorMessage(error, 'Hisob sessiyasi')
+          : 'Hisob sessiyasi topilmadi. Qayta kiring.';
+        setCustomerProfileSyncError(reason);
+        return { ok: false, error: reason };
+      }
+      return await syncVerifiedCustomerFromAuthUser(data.user);
+    } catch (error) {
+      const reason = getPersistenceErrorMessage(error, 'Hisob sessiyasi');
+      setCustomerProfileSyncError(reason);
+      return { ok: false, error: reason };
+    }
+  }, [syncVerifiedCustomerFromAuthUser]);
 
   useEffect(() => {
     if (!currentCustomer) return;
@@ -977,15 +1176,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       Boolean(customer.email && currentCustomer.email && customer.email.toLowerCase() === currentCustomer.email.toLowerCase())
     );
     if (!ownRecord || (!ownRecord.isBlocked && !ownRecord.isDeleted)) return;
+    setCustomerAuthError(
+      ownRecord.blockedReason ||
+        'Hisobingiz bloklangan. Doʻkon maʼmuriyatiga murojaat qiling.'
+    );
     if (isSupabaseConfigured && supabase) supabase.auth.signOut().catch(() => {});
     setIsCartHydrating(true);
     setCurrentCustomer(null);
-    addToast({
-      type: 'error',
-      title: 'Hisobingiz bloklangan',
-      description: ownRecord.blockedReason || 'Doʻkon maʼmuriyatiga murojaat qiling.',
-    });
-  }, [customers, currentCustomer, addToast]);
+  }, [customers, currentCustomer]);
 
   const refreshFromSupabase = useCallback(async () => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -1002,15 +1200,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         } = await supabase.auth.getSession();
         if (sessionError) throw sessionError;
         session = restoredSession;
+        sessionIdentity.current = session?.user?.id || null;
 
         if (session?.user && !isPasswordRecoveryActive()) {
           if (session.user.email_confirmed_at) {
+            setHasVerifiedAuthSession(true);
             await syncVerifiedCustomerFromAuthUser(session.user);
           } else if (isInitialAuthRestore) {
+            setHasVerifiedAuthSession(false);
             setCurrentCustomer(null);
           }
-        } else if (!session && isInitialAuthRestore) {
-          setCurrentCustomer(null);
+        } else if (!session) {
+          setHasVerifiedAuthSession(false);
+          setCustomerProfileSyncError(null);
+          if (isInitialAuthRestore) setCurrentCustomer(null);
         }
 
         if (isInitialAuthRestore) setCustomerAuthRestoreFailed(false);
@@ -1061,6 +1264,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!prodRes.error && prodRes.data && prodRes.data.length > 0) {
         cacheProducts(prodRes.data.map(mapRowToProduct));
       }
+      if (!prodRes.error) setHasLoadedCatalogProducts(true);
 
       if (!settingsRes.error) settingsVersion.current = settingsRes.data?.updated_at ?? null;
       if (!settingsRes.error && settingsRes.data?.payload) {
@@ -1140,6 +1344,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     } catch (err) {
       console.error('Supabase initial sync error:', err);
     } finally {
+      setHasLoadedCatalogProducts(true);
       setIsSyncingSupabase(false);
     }
   }, [cacheProducts, syncVerifiedCustomerFromAuthUser]);
@@ -1320,6 +1525,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
       const identity = session?.user.id || null;
+      if (event === 'INITIAL_SESSION') {
+        // getSession() in refreshFromSupabase owns initial restoration. Record
+        // the identity without invalidating that in-flight private data sync.
+        sessionIdentity.current = identity;
+        return;
+      }
       if (identity !== sessionIdentity.current || event === 'SIGNED_OUT') {
         sessionIdentity.current = identity;
         privateSyncVersion.current++;
@@ -1339,12 +1550,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       if (
-        (event === 'INITIAL_SESSION' ||
-          event === 'SIGNED_IN' ||
+        (event === 'SIGNED_IN' ||
+          event === 'TOKEN_REFRESHED' ||
           event === 'USER_UPDATED') &&
         session?.user
       ) {
         const user = session.user;
+        if (
+          event === 'TOKEN_REFRESHED' &&
+          currentCustomerRef.current?.authUserId === user.id
+        ) {
+          return;
+        }
         authEventTimer = window.setTimeout(() => {
           if (user.email_confirmed_at && !isPasswordRecoveryActive()) {
             setCustomerAuthRestoreFailed(false);
@@ -1359,6 +1576,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           authEventTimer = undefined;
         }
         setIsCartHydrating(true);
+        setHasVerifiedAuthSession(false);
+        setCustomerProfileSyncError(null);
         setCurrentCustomer(null);
         setCustomerAuthRestoreFailed(false);
         if (realtimeChannel && supabase) {
@@ -1412,25 +1631,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const removeFromCart = useCallback(
     (productId: string) => {
       setCart((prev) => prev.filter((item) => item.productId !== productId));
-      addToast({
-        type: 'info',
-        title: 'Mahsulot savatchadan olib tashlandi',
-      });
     },
-    [addToast]
+    []
   );
 
   const referencedProducts = useMemo(() => [...new Set([
     ...cart.map(item => item.productId), ...favoriteIds, ...recentlyViewedIds,
   ])].filter(id => !products.some(product => product.id === id)).sort().join(','), [cart, favoriteIds, recentlyViewedIds, products]);
+  const missingCartProductIds = useMemo(
+    () => cart.map((item) => item.productId).filter((id) => !products.some((product) => product.id === id)),
+    [cart, products]
+  );
   useEffect(() => {
-    if (!supabase || !referencedProducts) return;
+    if (!supabase || !referencedProducts) {
+      setIsResolvingCartProducts(false);
+      return;
+    }
     let active = true;
-    void supabase.from('products').select('*').in('id', referencedProducts.split(',')).then(({ data, error }) => {
+    if (missingCartProductIds.length > 0) setIsResolvingCartProducts(true);
+    void Promise.resolve(
+      supabase.from('products').select('*').in('id', referencedProducts.split(','))
+    ).then(({ data, error }) => {
       if (active && !error && data?.length) cacheProducts(data.map(mapRowToProduct));
+    }).catch(() => undefined).finally(() => {
+      if (active) setIsResolvingCartProducts(false);
     });
     return () => { active = false; };
-  }, [referencedProducts, cacheProducts]);
+  }, [referencedProducts, missingCartProductIds.length, cacheProducts]);
 
   const addToCart = useCallback(
     (productId: string, quantity = 1) => {
@@ -1438,11 +1665,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!product) return;
 
       if (product.status !== 'active' || product.stock <= 0) {
-        addToast({
-          type: 'error',
-          title: 'Mahsulot vaqtincha tugagan',
-          description: `${product.name} hozirda omborda mavjud emas.`,
-        });
         return;
       }
 
@@ -1460,13 +1682,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         ];
       });
 
-      addToast({
-        type: 'success',
-        title: 'Savatchaga qoʻshildi',
-        description: product.name,
-      });
     },
-    [products, addToast]
+    [products]
   );
 
   const updateCartQuantity = useCallback(
@@ -1514,6 +1731,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const signInCustomerDemo = (phone: string, fullName?: string) => {
+    setCustomerAuthError(null);
     const existing = customers.find(
       (c) => c.phone.replace(/\D/g, '') === phone.replace(/\D/g, '')
     );
@@ -1522,10 +1740,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         setIsCartHydrating(true);
       }
       setCurrentCustomer(existing);
-      addToast({
-        type: 'success',
-        title: `Xush kelibsiz, ${existing.fullName}!`,
-      });
       return;
     }
 
@@ -1551,29 +1765,26 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         .then(() => {});
     }
 
-    addToast({
-      type: 'success',
-      title: 'Roʻyxatdan oʻtish yakunlandi',
-      description: newCustomer.fullName,
-    });
   };
 
   const signOutCustomer = async () => {
     setIsCartHydrating(true);
+    sessionIdentity.current = null;
+    setHasVerifiedAuthSession(false);
+    setCustomerProfileSyncError(null);
     if (isSupabaseConfigured && supabase) {
       await supabase.auth.signOut().catch(() => {});
     }
-    setIsCartHydrating(true);
     setCurrentCustomer(null);
-    addToast({
-      type: 'info',
-      title: 'Hisobdan chiqildi',
-    });
+    setCustomerAuthError(null);
+    if (cartOwnerKeyRef.current === `${CART_STORAGE_PREFIX}guest`) {
+      setIsCartHydrating(false);
+    }
   };
 
   const updateCustomerProfile = async (
     updated: Partial<Customer>,
-    options?: { suppressSuccessToast?: boolean }
+    _options?: { suppressSuccessToast?: boolean }
   ): Promise<StoreSaveResult> => {
     if (!currentCustomer) {
       return { ok: false, error: 'Hisob maʼlumotlari topilmadi. Qayta kiring.' };
@@ -1597,7 +1808,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           const reason = authError
             ? 'Hisob sessiyasini tekshirib boʻlmadi. Internet ulanishini tekshirib qayta urinib koʻring.'
             : 'Hisob sessiyasi tugagan. Profilni saqlash uchun qayta kiring.';
-          addToast({ type: 'error', title: 'Profil saqlanmadi', description: reason });
           return { ok: false, error: reason };
         }
 
@@ -1608,7 +1818,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           .maybeSingle();
         if (ownedProfile.error) {
           const reason = getPersistenceErrorMessage(ownedProfile.error, 'Profil');
-          addToast({ type: 'error', title: 'Profil saqlanmadi', description: reason });
           return { ok: false, error: reason };
         }
 
@@ -1621,7 +1830,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
               .maybeSingle();
         if (emailProfile?.error) {
           const reason = getPersistenceErrorMessage(emailProfile.error, 'Profil');
-          addToast({ type: 'error', title: 'Profil saqlanmadi', description: reason });
           return { ok: false, error: reason };
         }
 
@@ -1659,12 +1867,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             saveResult.error || new Error('row-level security denied or no row returned'),
             'Profil'
           );
-          addToast({ type: 'error', title: 'Profil saqlanmadi', description: reason });
           return { ok: false, error: reason };
         }
       } catch (error) {
         const reason = getPersistenceErrorMessage(error, 'Profil');
-        addToast({ type: 'error', title: 'Profil saqlanmadi', description: reason });
         return { ok: false, error: reason };
       }
     }
@@ -1672,12 +1878,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     setCurrentCustomer(nextCustomer);
     setCustomers((prev) => prev.map((c) => (c.id === nextCustomer.id ? nextCustomer : c)));
 
-    if (!options?.suppressSuccessToast) {
-      addToast({
-        type: 'success',
-        title: 'Profil maʼlumotlari saqlandi',
-      });
-    }
     return { ok: true };
   };
 
@@ -1695,7 +1895,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           const reason = authError
             ? 'Hisob sessiyasini tekshirib boʻlmadi. Internet ulanishini tekshiring.'
             : 'Hisob sessiyasi tugagan. Parolni yangilash uchun qayta kiring.';
-          addToast({ type: 'error', title: 'Parol yangilanmadi', description: reason });
           return { ok: false, error: reason };
         }
 
@@ -1704,15 +1903,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           const reason = error && /password.*(weak|short|character|length)/i.test(error.message)
             ? 'Yangi parol talabga javob bermaydi. Uzunroq va kuchliroq parol kiriting.'
             : 'Parolni yangilab boʻlmadi. Ulanishni tekshirib qayta urinib koʻring.';
-          addToast({ type: 'error', title: 'Parol yangilanmadi', description: reason });
           return { ok: false, error: reason };
         }
 
-        addToast({ type: 'success', title: 'Parol yangilandi' });
         return { ok: true };
       } catch {
         const reason = 'Parolni yangilab boʻlmadi. Ulanishni tekshirib qayta urinib koʻring.';
-        addToast({ type: 'error', title: 'Parol yangilanmadi', description: reason });
         return { ok: false, error: reason };
       }
     };
@@ -1744,32 +1940,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
           if (error) {
             const reason = getPersistenceErrorMessage(error, 'Murojaat');
-            addToast({
-              type: 'error',
-              title: 'Murojaat saqlanmadi',
-              description: reason,
-            });
             return { ok: false, error: reason };
           }
           // Public customers may INSERT under RLS but must not SELECT admin-only
           // inquiry rows. Do not request a returned row from this anonymous write.
         } catch (error) {
           const reason = getPersistenceErrorMessage(error, 'Murojaat');
-          addToast({
-            type: 'error',
-            title: 'Murojaat saqlanmadi',
-            description: reason,
-          });
           return { ok: false, error: reason };
         }
       } else {
         setInquiries((prev) => [newInquiry, ...prev]);
       }
 
-      addToast({
-        type: 'success',
-        title: 'Murojaatingiz yuborildi!',
-      });
       return { ok: true };
     };
 
@@ -1989,15 +2171,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
     void refreshFromSupabase();
     setCart([]);
-
-    addToast({
-      type: 'success',
-      title: `Buyurtma #${formatOrderNumber(orderNumber)} qabul qilindi!`,
-      description:
-        orderData.paymentVerificationStatus === 'pending_verification'
-          ? 'Holat: Toʻlov tekshirilmoqda. Chek admin panelga yuborildi.'
-          : 'Tez orada operatorimiz siz bilan bogʻlanadi.',
-    });
 
     return newOrder;
   };
@@ -2782,9 +2955,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         storeSettings,
         adminUsers,
         isSyncingSupabase,
+        hasLoadedCatalogProducts,
         isCustomerAuthRestoring,
         customerAuthRestoreFailed,
+        hasVerifiedAuthSession,
+        customerAuthError,
+        customerProfileSyncError,
+        clearCustomerAuthError,
+        retryCustomerProfileSync,
         isCartHydrating,
+        isResolvingCartProducts,
         cart,
         favoriteIds,
         recentlyViewedIds,

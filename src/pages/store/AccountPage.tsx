@@ -138,15 +138,19 @@ export const AccountPage: React.FC = () => {
     currentCustomer,
     isCustomerAuthRestoring,
     customerAuthRestoreFailed,
+    hasVerifiedAuthSession,
+    customerAuthError,
+    customerProfileSyncError,
+    clearCustomerAuthError,
     orders,
     products,
     storeSettings,
     syncVerifiedCustomerFromAuthUser,
+    retryCustomerProfileSync,
     signOutCustomer,
     updateCustomerProfile,
     updateCustomerPassword,
     addToCart,
-    addToast,
   } = useStore();
   const { t } = useThemeLanguage();
 
@@ -208,6 +212,9 @@ export const AccountPage: React.FC = () => {
   } | null>(null);
   const [isAddressMapOpen, setIsAddressMapOpen] = useState(false);
   const [addrDefault, setAddrDefault] = useState<boolean>(false);
+  const [addressActionError, setAddressActionError] = useState('');
+  const [isSavingAddress, setIsSavingAddress] = useState(false);
+  const [deletingAddressId, setDeletingAddressId] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
@@ -326,6 +333,7 @@ export const AccountPage: React.FC = () => {
     e.preventDefault();
     setAuthError('');
     setAuthFeedback('');
+    clearCustomerAuthError();
 
     const cleanEmail = authEmail.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -367,12 +375,10 @@ export const AccountPage: React.FC = () => {
           setAuthFeedback(t('account.notVerifiedYet'));
           return;
         }
-        await syncVerifiedCustomerFromAuthUser(data.user);
-        addToast({
-          type: 'success',
-          title: t('header.welcome'),
-          description: data.user.email,
-        });
+        const syncResult = await syncVerifiedCustomerFromAuthUser(data.user);
+        if (!syncResult.ok) {
+          setAuthError(syncResult.error || 'Profilni maʼlumotlar bazasidan yuklab boʻlmadi.');
+        }
       }
     } catch (error) {
       setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
@@ -388,6 +394,7 @@ export const AccountPage: React.FC = () => {
     e.preventDefault();
     setAuthError('');
     setAuthFeedback('');
+    clearCustomerAuthError();
 
     const cleanEmail = authEmail.trim().toLowerCase();
     if (authFullName.trim().length < 2) {
@@ -436,7 +443,10 @@ export const AccountPage: React.FC = () => {
 
       // Always require email confirmation before treating the account as verified
       if (data.user && data.user.email_confirmed_at) {
-        await syncVerifiedCustomerFromAuthUser(data.user);
+        const syncResult = await syncVerifiedCustomerFromAuthUser(data.user);
+        if (!syncResult.ok) {
+          setAuthError(syncResult.error || 'Profil sinxronizatsiyasi amalga oshmadi.');
+        }
       } else {
         setPendingEmail(cleanEmail);
         setAuthMode('verify_pending');
@@ -478,10 +488,6 @@ export const AccountPage: React.FC = () => {
       }
 
       setAuthFeedback(t('account.resendSuccess'));
-      addToast({
-        type: 'success',
-        title: t('account.resendSuccess'),
-      });
     } catch (error) {
       setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
     } finally {
@@ -506,12 +512,12 @@ export const AccountPage: React.FC = () => {
       }
 
       if (data.user.email_confirmed_at) {
-        await syncVerifiedCustomerFromAuthUser(data.user);
-        addToast({
-          type: 'success',
-          title: t('account.verifiedBadge'),
-          description: data.user.email,
-        });
+        const syncResult = await syncVerifiedCustomerFromAuthUser(data.user);
+        if (syncResult.ok) {
+          setAuthFeedback(t('account.verifiedBadge'));
+        } else {
+          setAuthError(syncResult.error || 'Profil sinxronizatsiyasi amalga oshmadi.');
+        }
       } else {
         setAuthError(t('account.notVerifiedYet'));
       }
@@ -559,10 +565,6 @@ export const AccountPage: React.FC = () => {
       }
 
       setAuthFeedback(t('account.resetSentSuccess'));
-      addToast({
-        type: 'info',
-        title: t('account.resetSentSuccess'),
-      });
     } catch (error) {
       setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
     } finally {
@@ -595,15 +597,24 @@ export const AccountPage: React.FC = () => {
 
       clearRecoveryState();
       if (data.user && data.user.email_confirmed_at) {
-        await syncVerifiedCustomerFromAuthUser(data.user);
+        const syncResult = await syncVerifiedCustomerFromAuthUser(data.user);
+        if (!syncResult.ok) {
+          setAuthError(syncResult.error || 'Parol yangilandi, ammo profil sinxronizatsiyasi amalga oshmadi.');
+          return;
+        }
       }
 
-      addToast({
-        type: 'success',
-        title: t('account.passwordUpdatedSuccess'),
-      });
+      setAuthFeedback(t('account.passwordUpdatedSuccess'));
       setAuthNewPassword('');
       setAuthMode('signin');
+    } catch (error) {
+      setAuthError(
+        getFriendlyAuthError(
+          error,
+          t('account.connectionError'),
+          t('account.emailRateLimit')
+        )
+      );
     } finally {
       setIsAuthSubmitting(false);
     }
@@ -670,6 +681,7 @@ export const AccountPage: React.FC = () => {
   };
 
   const handleOpenAddressModal = (address?: CustomerAddress) => {
+    setAddressActionError('');
     if (address) {
       setEditingAddressId(address.id);
       setAddrTitle(address.title);
@@ -692,9 +704,18 @@ export const AccountPage: React.FC = () => {
     setIsAddressModalOpen(true);
   };
 
-  const handleSaveAddress = (e: React.FormEvent) => {
+  const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentCustomer || !addrTitle.trim() || !addrLine.trim()) return;
+    setAddressActionError('');
+    if (isSavingAddress) return;
+    if (!currentCustomer) {
+      setAddressActionError('Manzilni saqlash uchun hisobga kiring.');
+      return;
+    }
+    if (!addrTitle.trim() || !addrLine.trim()) {
+      setAddressActionError('Manzil nomi va ko‘cha/uy manzilini kiriting.');
+      return;
+    }
 
     const existingList = currentCustomer.addresses || [];
     let updatedAddresses: CustomerAddress[];
@@ -733,9 +754,23 @@ export const AccountPage: React.FC = () => {
         : [...existingList, newAddress];
     }
 
-    updateCustomerProfile({ addresses: updatedAddresses });
-    setIsAddressModalOpen(false);
-    setIsAddressMapOpen(false);
+    setIsSavingAddress(true);
+    try {
+      const result = await updateCustomerProfile(
+        { addresses: updatedAddresses },
+        { suppressSuccessToast: true }
+      );
+      if (!result.ok) {
+        setAddressActionError(result.error || 'Manzil saqlanmadi. Qayta urinib ko‘ring.');
+        return;
+      }
+      setIsAddressModalOpen(false);
+      setIsAddressMapOpen(false);
+    } catch {
+      setAddressActionError('Manzil saqlanmadi. Internetni tekshirib, qayta urinib ko‘ring.');
+    } finally {
+      setIsSavingAddress(false);
+    }
   };
 
   const handleAddressMapConfirm = ({
@@ -751,12 +786,27 @@ export const AccountPage: React.FC = () => {
     setIsAddressMapOpen(false);
   };
 
-  const handleDeleteAddress = (addressId: string) => {
-    if (!currentCustomer) return;
-    const remaining = currentCustomer.addresses.filter(
-      (a) => a.id !== addressId
-    );
-    updateCustomerProfile({ addresses: remaining });
+  const handleDeleteAddress = async (addressId: string) => {
+    if (!currentCustomer || deletingAddressId) return;
+    setAddressActionError('');
+    setDeletingAddressId(addressId);
+    try {
+      const remaining = currentCustomer.addresses.filter((a) => a.id !== addressId);
+      if (currentCustomer.addresses.find((a) => a.id === addressId)?.isDefault && remaining.length > 0) {
+        remaining[0] = { ...remaining[0], isDefault: true };
+      }
+      const result = await updateCustomerProfile(
+        { addresses: remaining },
+        { suppressSuccessToast: true }
+      );
+      if (!result.ok) {
+        setAddressActionError(result.error || 'Manzil o‘chirilmadi. Qayta urinib ko‘ring.');
+      }
+    } catch {
+      setAddressActionError('Manzil o‘chirilmadi. Internetni tekshirib, qayta urinib ko‘ring.');
+    } finally {
+      setDeletingAddressId(null);
+    }
   };
 
   const handleReorder = (order: Order) => {
@@ -777,6 +827,70 @@ export const AccountPage: React.FC = () => {
   // ===========================================================================
   // UNAUTHENTICATED OR UNVERIFIED VIEW: EMAIL SIGN-IN / SIGN-UP / VERIFY / RESET
   // ===========================================================================
+  if (
+    !isPasswordRecovery &&
+    hasVerifiedAuthSession &&
+    !currentCustomer &&
+    customerProfileSyncError
+  ) {
+    return (
+      <div className="zaven-page-container py-6 sm:py-12">
+        <div className="mx-auto max-w-xl overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-card dark:border-[#28453B] dark:bg-[#12211C]">
+          <div className="bg-[#0F3D2E] px-4 py-4 text-white sm:px-6">
+            <h1 className="text-lg font-bold leading-tight text-white sm:text-xl">
+              Profil maʼlumotlarini yuklab boʻlmadi
+            </h1>
+            <p className="mt-1 text-xs leading-relaxed text-emerald-100/90">
+              Hisob sessiyangiz faol qoldi, ammo profilingiz bazadan oʻqilmadi.
+            </p>
+          </div>
+          <div className="space-y-4 p-4 sm:p-6">
+            <div role="alert" className="flex min-w-0 items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-semibold text-red-700">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="min-w-0 break-words leading-relaxed [overflow-wrap:anywhere]">
+                {customerProfileSyncError}
+              </span>
+            </div>
+            <div className="flex flex-col gap-2.5 sm:flex-row">
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                fullWidth
+                isLoading={isAuthSubmitting}
+                disabled={isAuthSubmitting}
+                leftIcon={<RefreshCw className="h-4 w-4 text-[#C89D54]" />}
+                onClick={async () => {
+                  setIsAuthSubmitting(true);
+                  try {
+                    const result = await retryCustomerProfileSync();
+                    if (!result.ok) setAuthError(result.error || 'Profilni qayta yuklab boʻlmadi.');
+                  } finally {
+                    setIsAuthSubmitting(false);
+                  }
+                }}
+              >
+                Qayta urinish
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                fullWidth
+                disabled={isAuthSubmitting}
+                leftIcon={<LogOut className="h-4 w-4 text-red-600" />}
+                onClick={signOutCustomer}
+                className="text-red-600"
+              >
+                {t('account.signOut')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (isPasswordRecovery || !currentCustomer || !currentCustomer.emailVerified) {
     return (
       <div className="zaven-page-container py-6 sm:py-12">
@@ -879,9 +993,15 @@ export const AccountPage: React.FC = () => {
             )}
 
             {authError && (
-              <div className="min-w-0 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs font-semibold text-red-700">
+              <div role="alert" className="min-w-0 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs font-semibold text-red-700">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed">{authError}</span>
+              </div>
+            )}
+
+            {customerAuthError && (
+              <div role="alert" className="min-w-0 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-semibold text-red-700">
+                <span className="break-words [overflow-wrap:anywhere] leading-relaxed">{customerAuthError}</span>
               </div>
             )}
 
@@ -895,7 +1015,7 @@ export const AccountPage: React.FC = () => {
             )}
 
             {authFeedback && authMode !== 'verify_pending' && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5 text-xs font-semibold text-emerald-800">
+              <div role="status" className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5 text-xs font-semibold text-emerald-800">
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                 <span className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed">{authFeedback}</span>
               </div>
@@ -930,7 +1050,7 @@ export const AccountPage: React.FC = () => {
                       onClick={() => setShowPassword((visible) => !visible)}
                       aria-label={showPassword ? t('account.hidePassword') : t('account.showPassword')}
                       aria-pressed={showPassword}
-                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#2F5246] bg-[#12211C] text-[#C89D54] transition-colors hover:bg-[#1A332A] focus:outline-none focus:ring-2 focus:ring-brand-gold"
+                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#CBD8CF] bg-[#E7EEE9] text-[#0F3D2E] transition-colors hover:bg-[#D5E6DF] focus:outline-none focus:ring-2 focus:ring-brand-gold dark:border-[#2F5246] dark:bg-[#12211C] dark:text-[#C89D54] dark:hover:bg-[#1A332A]"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -1013,7 +1133,7 @@ export const AccountPage: React.FC = () => {
                       onClick={() => setShowPassword((visible) => !visible)}
                       aria-label={showPassword ? t('account.hidePassword') : t('account.showPassword')}
                       aria-pressed={showPassword}
-                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#2F5246] bg-[#12211C] text-[#C89D54] transition-colors hover:bg-[#1A332A] focus:outline-none focus:ring-2 focus:ring-brand-gold"
+                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#CBD8CF] bg-[#E7EEE9] text-[#0F3D2E] transition-colors hover:bg-[#D5E6DF] focus:outline-none focus:ring-2 focus:ring-brand-gold dark:border-[#2F5246] dark:bg-[#12211C] dark:text-[#C89D54] dark:hover:bg-[#1A332A]"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -1092,7 +1212,7 @@ export const AccountPage: React.FC = () => {
                       onClick={() => setShowPassword((visible) => !visible)}
                       aria-label={showPassword ? t('account.hidePassword') : t('account.showPassword')}
                       aria-pressed={showPassword}
-                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#2F5246] bg-[#12211C] text-[#C89D54] transition-colors hover:bg-[#1A332A] focus:outline-none focus:ring-2 focus:ring-brand-gold"
+                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#CBD8CF] bg-[#E7EEE9] text-[#0F3D2E] transition-colors hover:bg-[#D5E6DF] focus:outline-none focus:ring-2 focus:ring-brand-gold dark:border-[#2F5246] dark:bg-[#12211C] dark:text-[#C89D54] dark:hover:bg-[#1A332A]"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -1197,6 +1317,25 @@ export const AccountPage: React.FC = () => {
 
   return (
     <div className="zaven-page-container py-5 sm:py-8 space-y-6 sm:space-y-8">
+      {customerProfileSyncError && (
+        <div role="alert" className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span className="min-w-0 break-words leading-relaxed [overflow-wrap:anywhere]">
+              {customerProfileSyncError}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+            onClick={() => void retryCustomerProfileSync()}
+          >
+            Qayta urinish
+          </Button>
+        </div>
+      )}
       {/* Verified Customer Header Card */}
       <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-6 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
@@ -1500,7 +1639,12 @@ export const AccountPage: React.FC = () => {
 
           {activeTab === 'addresses' && (
             <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-5 sm:p-6 shadow-card space-y-6">
-              <div className="flex items-center justify-between">
+              {addressActionError && (
+                <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+                  {addressActionError}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-extrabold text-gray-900">
                   {t('account.savedAddresses')}
                 </h2>
@@ -1510,42 +1654,52 @@ export const AccountPage: React.FC = () => {
                   size="sm"
                   leftIcon={<Plus className="w-4 h-4" />}
                   onClick={() => handleOpenAddressModal()}
-                />
+                >Manzil qo‘shish</Button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {currentCustomer.addresses.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-300 p-5 text-sm text-gray-600 dark:border-[#365B4D] dark:text-gray-300">
+                  Hozircha saqlangan manzil yo‘q. Yetkazib berish manzilini qo‘shing.
+                </div>
+              ) : <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {currentCustomer.addresses.map((addr) => (
                   <div
                     key={addr.id}
-                    className="p-4 rounded-xl border border-gray-200 flex flex-col justify-between gap-3"
+                    className="min-w-0 p-4 rounded-xl border border-gray-200 flex flex-col justify-between gap-3 dark:border-[#28453B]"
                   >
-                    <div>
-                      <p className="text-sm font-bold text-gray-900">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                      <p className="break-words text-sm font-bold text-gray-900 dark:text-gray-100">
                         {addr.title}
                       </p>
-                      <p className="text-xs text-gray-600 mt-1">
-                        {addr.region}, {addr.addressLine}
+                      {addr.isDefault && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">Asosiy</span>}
+                      </div>
+                      <p className="mt-1 break-words text-xs text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]">
+                        {addr.region}{addr.district ? ` · ${addr.district}` : ''}, {addr.addressLine}
                       </p>
                     </div>
                     <div className="flex items-center justify-end gap-3 text-xs">
                       <button
                         type="button"
                         onClick={() => handleOpenAddressModal(addr)}
-                        className="font-semibold text-brand-green"
+                        aria-label={`${addr.title} manzilini tahrirlash`}
+                        className="inline-flex min-h-10 items-center gap-1 font-semibold text-brand-green"
                       >
-                        <Edit3 className="w-4 h-4" />
+                        <Edit3 className="w-4 h-4" /> Tahrirlash
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteAddress(addr.id)}
-                        className="font-semibold text-red-600"
+                        disabled={Boolean(deletingAddressId)}
+                        aria-label={`${addr.title} manzilini o‘chirish`}
+                        className="inline-flex min-h-10 items-center gap-1 font-semibold text-red-600 disabled:opacity-50"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" /> {deletingAddressId === addr.id ? 'O‘chirilmoqda…' : 'O‘chirish'}
                       </button>
                     </div>
                   </div>
                 ))}
-              </div>
+              </div>}
             </div>
           )}
 
@@ -1555,7 +1709,7 @@ export const AccountPage: React.FC = () => {
       {/* Address Modal */}
       <Modal
         isOpen={isAddressModalOpen && !isAddressMapOpen}
-        onClose={() => setIsAddressModalOpen(false)}
+        onClose={() => { if (!isSavingAddress) setIsAddressModalOpen(false); }}
         title={t('account.savedAddresses')}
         maxWidth="md"
         footer={
@@ -1565,6 +1719,7 @@ export const AccountPage: React.FC = () => {
               size="md"
               fullWidth
               onClick={() => setIsAddressModalOpen(false)}
+              disabled={isSavingAddress}
             >
               {t('footer.cancelBtn')}
             </Button>
@@ -1574,6 +1729,8 @@ export const AccountPage: React.FC = () => {
               variant="primary"
               size="md"
               fullWidth
+              isLoading={isSavingAddress}
+              disabled={isSavingAddress}
             >
               {t('account.saveChanges')}
             </Button>
@@ -1585,6 +1742,11 @@ export const AccountPage: React.FC = () => {
           onSubmit={handleSaveAddress}
           className="space-y-4"
         >
+          {addressActionError && (
+            <p role="alert" className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+              {addressActionError}
+            </p>
+          )}
           <Input
             label={t('account.addressTitle')}
             required
@@ -1621,6 +1783,15 @@ export const AccountPage: React.FC = () => {
             value={addrLine}
             onChange={(e) => setAddrLine(e.target.value)}
           />
+          <label className="flex min-h-10 items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-200">
+            <input
+              type="checkbox"
+              checked={addrDefault}
+              onChange={(event) => setAddrDefault(event.target.checked)}
+              className="h-4 w-4 accent-emerald-700"
+            />
+            Asosiy manzil sifatida belgilash
+          </label>
         </form>
       </Modal>
 
@@ -1715,15 +1886,9 @@ export const AccountPage: React.FC = () => {
                   {selectedOrder.region}
                   {selectedOrder.district ? `, ${selectedOrder.district}` : ''}
                 </p>
-                <p className="text-xs text-gray-600 dark:text-gray-300 break-words">
+                <p className="min-w-0 text-xs text-gray-600 dark:text-gray-300 break-words [overflow-wrap:anywhere]">
                   {selectedOrder.address}
                 </p>
-                {selectedOrder.locationCoordinates && (
-                  <p className="text-[11px] font-mono text-brand-green">
-                    Pin: {selectedOrder.locationCoordinates.lat},{' '}
-                    {selectedOrder.locationCoordinates.lng}
-                  </p>
-                )}
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] space-y-1">
@@ -1754,7 +1919,7 @@ export const AccountPage: React.FC = () => {
                 </div>
                 {selectedOrder.paymentVerificationStatus === 'rejected' &&
                   selectedOrder.paymentReviewNote?.trim() && (
-                    <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+                    <p className="break-words [overflow-wrap:anywhere] rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
                       <span className="font-bold">
                         {t('transfer.rejectionReason')}:
                       </span>{' '}

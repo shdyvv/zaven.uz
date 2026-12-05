@@ -37,6 +37,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run regression tests
+        run: npm test
+
       - name: Build production SPA bundle (Dev Demo Auth strictly disabled)
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
@@ -46,12 +49,21 @@ jobs:
         run: npm run build
 
       - name: Verify zero server secrets leaked into client bundle
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CUSTOMER_BOT_TOKEN: ${{ secrets.TELEGRAM_CUSTOMER_BOT_TOKEN }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
         run: |
           echo "Auditing dist/ assets for accidental secret exposure..."
-          if grep -rnE "SUPABASE_SERVICE_ROLE_KEY|TELEGRAM_BOT_TOKEN" dist/; then
-            echo "❌ FATAL: Server-only secret key reference found in client bundle!"
-            exit 1
-          fi
+          for secret_name in SUPABASE_SERVICE_ROLE_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CUSTOMER_BOT_TOKEN TELEGRAM_ADMIN_CHAT_ID TELEGRAM_WEBHOOK_SECRET; do
+            secret_value="${!secret_name}"
+            if [[ -n "$secret_value" ]] && grep -RFlq -- "$secret_value" dist/; then
+              echo "::error::A server-only value ($secret_name) was found in the client bundle."
+              exit 1
+            fi
+          done
           echo "✅ Client bundle security check passed."
 
       - name: Upload production dist artifact

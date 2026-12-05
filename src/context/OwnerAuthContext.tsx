@@ -12,6 +12,7 @@ type OwnerVerificationResult =
   | {
       allowed: false;
       reason: 'not_allowlisted' | 'email_not_verified' | 'check_failed';
+      detail?: string;
     };
 
 type OwnerAuthIdentity = {
@@ -21,10 +22,11 @@ type OwnerAuthIdentity = {
 };
 
 const ownerVerificationError = (
-  reason: 'not_allowlisted' | 'email_not_verified' | 'check_failed'
+  reason: 'not_allowlisted' | 'email_not_verified' | 'check_failed',
+  detail?: string
 ) =>
   reason === 'check_failed'
-    ? 'Doʻkon egasi ruxsati tekshirilmadi. Supabase ulanishini tekshiring.'
+    ? `Doʻkon egasi ruxsati tekshirilmadi. Supabase sozlamasi yoki is_store_owner tekshiruvini tekshiring.${detail ? ` (${detail})` : ''}`
     : reason === 'email_not_verified'
       ? 'Admin panelga kirish uchun Supabase Auth emailingiz tasdiqlangan boʻlishi kerak.'
       : 'Tasdiqlangan Supabase Auth emailingiz owner_allowlist jadvaliga kiritilmagan.';
@@ -58,6 +60,8 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [authMode, setAuthMode] = useState<AuthMode>('unauthenticated');
   const [authError, setAuthError] = useState<string | null>(null);
   const verificationSequenceRef = useRef(0);
+  const manualSignInInFlightRef = useRef(false);
+  const pendingVerifyTimerRef = useRef<number | null>(null);
 
   const allowedOwnerEmail = getConfiguredOwnerEmail();
 
@@ -76,12 +80,18 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     // a stale frontend setting from blocking the database-authorized owner.
     try {
       const { data, error } = await supabase.rpc('is_store_owner');
-      if (error) return { allowed: false, reason: 'check_failed' };
+      if (error) {
+        const detail = error.code
+          ? `Supabase xato kodi: ${error.code}`
+          : undefined;
+        return { allowed: false, reason: 'check_failed', detail };
+      }
       return data === true
         ? { allowed: true }
         : { allowed: false, reason: 'not_allowlisted' };
-    } catch {
-      return { allowed: false, reason: 'check_failed' };
+    } catch (error) {
+      const detail = error instanceof Error ? error.name : undefined;
+      return { allowed: false, reason: 'check_failed', detail };
     }
   };
 
@@ -98,7 +108,9 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setOwnerEmail(verification.allowed ? verifiedEmail : null);
       setAuthMode(verification.allowed ? 'supabase' : 'unauthenticated');
       setAuthError(
-        verification.allowed ? null : ownerVerificationError(verification.reason)
+        verification.allowed
+          ? null
+          : ownerVerificationError(verification.reason, verification.detail)
       );
       setIsLoadingAuth(false);
     };
@@ -160,13 +172,23 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     if (isSupabaseConfigured && configuredSupabase) {
       const {
         data: { subscription },
-      } = configuredSupabase.auth.onAuthStateChange((_event, session) => {
+      } = configuredSupabase.auth.onAuthStateChange((event, session) => {
+        // initAuth() owns the initial getSession()/owner RPC sequence.
+        if (event === 'INITIAL_SESSION') return;
+        if (pendingVerifyTimerRef.current !== null) {
+          window.clearTimeout(pendingVerifyTimerRef.current);
+          pendingVerifyTimerRef.current = null;
+        }
         const user = session?.user;
         if (user?.email) {
+          // signInWithSupabase performs the authoritative allowlist check for
+          // the interactive login. Avoid starting a competing RPC here.
+          if (manualSignInInFlightRef.current) return;
           setIsLoadingAuth(true);
           // Supabase auth callbacks must return synchronously; defer the RPC
           // until after its internal lock has been released.
-          window.setTimeout(() => {
+          pendingVerifyTimerRef.current = window.setTimeout(() => {
+            pendingVerifyTimerRef.current = null;
             void verifySession(user);
           }, 0);
         } else {
@@ -181,12 +203,20 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       return () => {
         isMounted = false;
+        if (pendingVerifyTimerRef.current !== null) {
+          window.clearTimeout(pendingVerifyTimerRef.current);
+          pendingVerifyTimerRef.current = null;
+        }
         subscription.unsubscribe();
       };
     }
 
     return () => {
       isMounted = false;
+      if (pendingVerifyTimerRef.current !== null) {
+        window.clearTimeout(pendingVerifyTimerRef.current);
+        pendingVerifyTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -204,6 +234,12 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    verificationSequenceRef.current += 1;
+    if (pendingVerifyTimerRef.current !== null) {
+      window.clearTimeout(pendingVerifyTimerRef.current);
+      pendingVerifyTimerRef.current = null;
+    }
+    manualSignInInFlightRef.current = true;
     setIsLoadingAuth(true);
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
@@ -211,7 +247,7 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         password,
       });
 
-      if (error || !data.user?.email) {
+      if (error || !data.session || !data.user?.email) {
         setAuthError(
           error?.message ||
             'Login yoki parol notoʻgʻri. Iltimos, qaytadan tekshiring.'
@@ -227,7 +263,9 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setIsOwnerAuthenticated(false);
         setOwnerEmail(null);
         setAuthMode('unauthenticated');
-        setAuthError(ownerVerificationError(verification.reason));
+        setAuthError(
+          ownerVerificationError(verification.reason, verification.detail)
+        );
         return false;
       }
 
@@ -240,6 +278,7 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setAuthError(ownerVerificationError('check_failed'));
       return false;
     } finally {
+      manualSignInInFlightRef.current = false;
       setIsLoadingAuth(false);
     }
   };

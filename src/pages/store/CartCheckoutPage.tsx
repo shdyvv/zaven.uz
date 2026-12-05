@@ -63,6 +63,48 @@ const CHECKOUT_DRAFT_KEY = 'zaven_checkout_draft_v1';
 const CHECKOUT_ORDER_ATTEMPT_KEY = 'zaven_checkout_order_attempt_v1';
 
 type CheckoutStep = 'cart' | 'address' | 'payment' | 'confirm';
+type CheckoutNavigationState = { fromCheckoutStep?: CheckoutStep } | null;
+
+const parseCheckoutStepFromSearch = (search: string): CheckoutStep => {
+  const raw = new URLSearchParams(search).get('step');
+  return raw === 'payment' || raw === 'confirm' || raw === 'address'
+    ? raw
+    : 'address';
+};
+
+const createIdempotencyUuid = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
+const computeStableReceiptHash = async (dataUrl: string): Promise<string> => {
+  if (typeof crypto !== 'undefined' && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl));
+    return Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < dataUrl.length; i += 1) {
+    hash ^= dataUrl.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${dataUrl.length}-${(hash >>> 0).toString(16).padStart(8, '0')}`;
+};
+
 type CheckoutCoordinates = {
   lat: number;
   lng: number;
@@ -102,28 +144,25 @@ export const CartCheckoutPage: React.FC = () => {
     currentCustomer,
     isCustomerAuthRestoring,
     isCartHydrating,
+    isSyncingSupabase,
+    hasLoadedCatalogProducts,
+    isResolvingCartProducts,
     storeSettings,
     updateCartQuantity,
     removeFromCart,
     clearCart,
     placeOrder,
-    addToast,
   } = useStore();
   const { t, language, getProductText } = useThemeLanguage();
 
   const continueShopping = () => {
-    const historyIndex = window.history.state?.idx;
-    if (typeof historyIndex === 'number' && historyIndex > 0) {
-      navigate(-1);
-    } else {
-      navigate('/catalog');
-    }
+    navigate('/catalog');
   };
 
   const isCheckoutRoute = location.pathname.startsWith('/checkout');
   const isCustomerSignedIn = Boolean(currentCustomer?.emailVerified);
   const [activeStep, setActiveStep] = useState<CheckoutStep>(
-    isCheckoutRoute && isCustomerSignedIn ? 'address' : 'cart'
+    isCheckoutRoute && isCustomerSignedIn ? parseCheckoutStepFromSearch(location.search) : 'cart'
   );
   const [isAuthPromptModalOpen, setIsAuthPromptModalOpen] = useState(false);
   const stepScrollPositionsRef = useRef<Record<CheckoutStep, number>>({
@@ -132,25 +171,6 @@ export const CartCheckoutPage: React.FC = () => {
     payment: 0,
     confirm: 0,
   });
-
-  useEffect(() => {
-    if (location.pathname === '/cart') {
-      setActiveStep('cart');
-    } else if (location.pathname.startsWith('/checkout')) {
-      if (isCustomerAuthRestoring || isCartHydrating) return;
-      if (!isCustomerSignedIn) {
-        setActiveStep('cart');
-        setIsAuthPromptModalOpen(true);
-      } else {
-        setActiveStep((step) => (step === 'cart' ? 'address' : step));
-      }
-    }
-  }, [
-    location.pathname,
-    isCustomerSignedIn,
-    isCustomerAuthRestoring,
-    isCartHydrating,
-  ]);
 
   const enabledRegions = useMemo(
     () => storeSettings.delivery.regions.filter((r) => r.isEnabled),
@@ -307,6 +327,10 @@ export const CartCheckoutPage: React.FC = () => {
   const hasSavedCheckoutDraftRef = useRef(false);
   const hasSavedAddressChoiceInDraftRef = useRef(false);
   const hasInitializedSavedAddressRef = useRef(false);
+  const selectedSavedAddressIdRef = useRef(selectedSavedAddressId);
+  selectedSavedAddressIdRef.current = selectedSavedAddressId;
+  const addressLineRef = useRef(addressLine);
+  addressLineRef.current = addressLine;
   const orderAttemptIdRef = useRef<string | null>(null);
   const orderAttemptFingerprintRef = useRef<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<Order | null>(null);
@@ -327,7 +351,11 @@ export const CartCheckoutPage: React.FC = () => {
         if (typeof parsed.addressLine === 'string') setAddressLine(parsed.addressLine);
         if (typeof parsed.selectedSavedAddressId === 'string') {
           setSelectedSavedAddressId(parsed.selectedSavedAddressId);
-          hasSavedAddressChoiceInDraftRef.current = true;
+          // An empty "new" draft is not an intentional address choice.
+          // Allow a saved default to populate after customer data loads.
+          hasSavedAddressChoiceInDraftRef.current =
+            parsed.selectedSavedAddressId !== 'new' ||
+            (typeof parsed.addressLine === 'string' && parsed.addressLine.trim().length > 0);
         } else {
           setSelectedSavedAddressId('new');
           setIsAddressEditing(true);
@@ -363,6 +391,7 @@ export const CartCheckoutPage: React.FC = () => {
         }
         if (typeof parsed.customerNote === 'string') setCustomerNote(parsed.customerNote);
         if (typeof parsed.appliedCouponCode === 'string') setAppliedCouponCode(parsed.appliedCouponCode);
+        if (typeof parsed.selectedPaymentId === 'string') setSelectedPaymentId(parsed.selectedPaymentId);
       }
     } catch {
       // Ignore an invalid or unavailable session draft.
@@ -390,6 +419,7 @@ export const CartCheckoutPage: React.FC = () => {
           isNewAddressMode,
           customerNote,
           appliedCouponCode,
+          selectedPaymentId,
         })
       );
     } catch {
@@ -410,6 +440,7 @@ export const CartCheckoutPage: React.FC = () => {
     isNewAddressMode,
     customerNote,
     appliedCouponCode,
+    selectedPaymentId,
   ]);
 
   useEffect(() => {
@@ -426,18 +457,32 @@ export const CartCheckoutPage: React.FC = () => {
           (prev) => prev || currentCustomer.telegramUsername || ''
         );
       }
-      if (!hasRestoredCheckoutDraft || hasInitializedSavedAddressRef.current) {
+      if (!hasRestoredCheckoutDraft) {
         return;
       }
-      hasInitializedSavedAddressRef.current = true;
       const defaultAddr =
         currentCustomer.addresses.find((a) => a.isDefault) ||
         currentCustomer.addresses[0];
-      if (
-        defaultAddr &&
-        (!hasSavedCheckoutDraftRef.current ||
-          !hasSavedAddressChoiceInDraftRef.current)
-      ) {
+      if (!defaultAddr) return;
+
+      const currentSelectedId = selectedSavedAddressIdRef.current;
+      const selectedAddressStillExists = currentCustomer.addresses.some(
+        (address) => address.id === currentSelectedId
+      );
+      const hasExplicitOneTimeAddress =
+        hasSavedCheckoutDraftRef.current &&
+        hasSavedAddressChoiceInDraftRef.current &&
+        currentSelectedId === 'new' &&
+        addressLineRef.current.trim().length > 0;
+
+      if (hasInitializedSavedAddressRef.current) {
+        if (currentSelectedId !== 'new' && !selectedAddressStillExists) {
+          applySavedAddressToCheckout(defaultAddr);
+        }
+        return;
+      }
+      hasInitializedSavedAddressRef.current = true;
+      if (!selectedAddressStillExists && !hasExplicitOneTimeAddress) {
         applySavedAddressToCheckout(defaultAddr);
       }
     }
@@ -575,14 +620,6 @@ export const CartCheckoutPage: React.FC = () => {
       nextAddressErrors.district ||
       nextAddressErrors.address
     ) {
-      addToast({
-        type: 'error',
-        title: t('cart.step2Title'),
-        description:
-          nextAddressErrors.region ||
-          nextAddressErrors.district ||
-          nextAddressErrors.address,
-      });
       return;
     }
     if (isNewAddressMode) setSelectedSavedAddressId('new');
@@ -691,10 +728,17 @@ export const CartCheckoutPage: React.FC = () => {
       .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
   }, [cart, products, getProductText]);
 
-  const recommendedForCart = useMemo(
-    () => products.filter(product => product.status === 'active' && product.stock > 0).slice(0, 4),
-    [products]
-  );
+  const recommendedForCart = useMemo(() => {
+    const inCartIds = new Set(cart.map((item) => item.productId));
+    const eligible = products.filter(
+      (product) => product.status === 'active' && product.stock > 0
+    );
+    const notInCart = eligible.filter((product) => !inCartIds.has(product.id));
+    const pool = notInCart.length > 0 ? notInCart : eligible;
+    return [...pool]
+      .sort((a, b) => Number(Boolean(b.isRecommended)) - Number(Boolean(a.isRecommended)))
+      .slice(0, 4);
+  }, [products, cart]);
 
   const productsSubtotal = useMemo(
     () => detailedCartItems.reduce((sum, item) => sum + item.lineTotal, 0),
@@ -829,10 +873,6 @@ export const CartCheckoutPage: React.FC = () => {
       ?.writeText(cardNumber.replace(/\s+/g, ''))
       .catch(() => {});
     setCopiedCardField(label);
-    addToast({
-      type: 'info',
-      title: `Karta raqami nusxalandi (${label})`,
-    });
     setTimeout(() => setCopiedCardField(null), 2500);
   };
 
@@ -865,13 +905,10 @@ export const CartCheckoutPage: React.FC = () => {
           dataUrl: reader.result,
           uploadedAt: new Date().toISOString(),
         });
-        addToast({
-          type: 'success',
-          title: t('transfer.uploadSuccessReady'),
-          description: file.name,
-        });
       }
     };
+    reader.onerror = () =>
+      setReceiptError('Chek faylini oʻqib boʻlmadi. Boshqa faylni tanlab qayta urinib koʻring.');
     reader.readAsDataURL(file);
     e.target.value = '';
   };
@@ -897,11 +934,6 @@ export const CartCheckoutPage: React.FC = () => {
 
     setAppliedCouponCode(found.code);
     setCouponInput('');
-    addToast({
-      type: 'success',
-      title: found.code,
-      description: found.description,
-    });
   };
 
   const handleDecreaseCartItem = (productId: string, currentQty: number) => {
@@ -912,13 +944,70 @@ export const CartCheckoutPage: React.FC = () => {
     }
   };
 
+  const isAddressStepReady =
+    customerName.trim().length >= 3 &&
+    isValidUzbekPhone(customerPhone) &&
+    Boolean(currentUzRegionObj) &&
+    Boolean(selectedDistrict.trim()) &&
+    currentUzRegionObj.districts.includes(selectedDistrict) &&
+    addressLine.trim().length >= 5;
+
+  const isPaymentStepReady =
+    Boolean(selectedPaymentMethod) &&
+    (!requiresPaymentReceipt || (hasConfiguredTransferCards && Boolean(receiptAttachment)));
+
+  useEffect(() => {
+    if (location.pathname === '/cart') {
+      setActiveStep('cart');
+      return;
+    }
+    if (!location.pathname.startsWith('/checkout')) return;
+    if (isCustomerAuthRestoring || isCartHydrating || !hasRestoredCheckoutDraft) return;
+    if (!isCustomerSignedIn) {
+      setActiveStep('cart');
+      setIsAuthPromptModalOpen(true);
+      return;
+    }
+
+    const requestedStep = parseCheckoutStepFromSearch(location.search);
+    if (requestedStep === 'confirm' && (!isAddressStepReady || !isPaymentStepReady)) {
+      const fallbackStep: CheckoutStep = isAddressStepReady ? 'payment' : 'address';
+      setActiveStep(fallbackStep);
+      navigate(`/checkout?step=${fallbackStep}`, { replace: true });
+      return;
+    }
+    if (requestedStep === 'payment' && !isAddressStepReady) {
+      setActiveStep('address');
+      navigate('/checkout?step=address', { replace: true });
+      return;
+    }
+    setActiveStep(requestedStep);
+  }, [
+    location.pathname,
+    location.search,
+    isCustomerSignedIn,
+    isCustomerAuthRestoring,
+    isCartHydrating,
+    hasRestoredCheckoutDraft,
+    isAddressStepReady,
+    isPaymentStepReady,
+    navigate,
+  ]);
+
   const goToStep = (targetStep: CheckoutStep) => {
+    if (isSubmittingOrder) return;
     stepScrollPositionsRef.current[activeStep] = window.scrollY;
     const stepOrder: Record<CheckoutStep, number> = { cart: 1, address: 2, payment: 3, confirm: 4 };
     const movingBack = stepOrder[targetStep] < stepOrder[activeStep];
+    const navState = location.state as CheckoutNavigationState;
+    const canPopToTarget =
+      movingBack &&
+      stepOrder[targetStep] === stepOrder[activeStep] - 1 &&
+      navState?.fromCheckoutStep === targetStep;
     if (targetStep === 'cart') {
       setActiveStep('cart');
-      navigate('/cart');
+      if (canPopToTarget) navigate(-1);
+      else navigate('/cart');
       if (movingBack) {
         window.setTimeout(() => window.scrollTo({ top: stepScrollPositionsRef.current.cart, behavior: 'instant' }), 20);
       }
@@ -931,8 +1020,13 @@ export const CartCheckoutPage: React.FC = () => {
     }
 
     setActiveStep(targetStep);
-    if (!location.pathname.startsWith('/checkout')) {
-      navigate('/checkout');
+    if (canPopToTarget) {
+      navigate(-1);
+    } else {
+      navigate(`/checkout?step=${targetStep}`, {
+        replace: movingBack,
+        state: movingBack ? undefined : { fromCheckoutStep: activeStep },
+      });
     }
     if (movingBack) {
       window.setTimeout(() => window.scrollTo({ top: stepScrollPositionsRef.current[targetStep], behavior: 'instant' }), 20);
@@ -970,14 +1064,6 @@ export const CartCheckoutPage: React.FC = () => {
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
       if (savedCustomerAddresses.length > 0) setIsAddressEditing(true);
-      addToast({
-        type: 'error',
-        title:
-          nextErrors.district ||
-          nextErrors.address ||
-          nextErrors.telegram ||
-          t('cart.step2Title'),
-      });
       return;
     }
     setIsSavedAddressPickerOpen(false);
@@ -1003,10 +1089,6 @@ export const CartCheckoutPage: React.FC = () => {
 
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
-      addToast({
-        type: 'error',
-        title: nextErrors.receipt || t('cart.step3Title'),
-      });
       return;
     }
     goToStep('confirm');
@@ -1016,7 +1098,6 @@ export const CartCheckoutPage: React.FC = () => {
     if (submittingOrderRef.current) return;
     if (requiresPaymentReceipt && (!hasConfiguredTransferCards || !receiptAttachment)) {
       const message = !hasConfiguredTransferCards ? t('transfer.notConfiguredTitle') : t('transfer.errMissingReceipt');
-      addToast({ type: 'error', title: message });
       setErrors((prev) => ({ ...prev, payment: !hasConfiguredTransferCards ? message : prev.payment, receipt: hasConfiguredTransferCards ? message : prev.receipt }));
       setActiveStep('payment');
       return;
@@ -1066,16 +1147,7 @@ export const CartCheckoutPage: React.FC = () => {
     setCheckoutSubmitError('');
     try {
       const receiptFingerprint = receiptAttachment
-        ? Array.from(
-            new Uint8Array(
-              await crypto.subtle.digest(
-                'SHA-256',
-                new TextEncoder().encode(receiptAttachment.dataUrl)
-              )
-            )
-          )
-              .map((byte) => byte.toString(16).padStart(2, '0'))
-              .join('')
+        ? await computeStableReceiptHash(receiptAttachment.dataUrl)
         : null;
       const requestFingerprint = JSON.stringify({
         ...requestPayload,
@@ -1094,7 +1166,7 @@ export const CartCheckoutPage: React.FC = () => {
           orderAttemptIdRef.current &&
           orderAttemptFingerprintRef.current !== requestFingerprint
         ) {
-          orderAttemptIdRef.current = crypto.randomUUID();
+          orderAttemptIdRef.current = createIdempotencyUuid();
         }
         if (!orderAttemptIdRef.current) {
           let storedAttempt: string | null = null;
@@ -1129,7 +1201,7 @@ export const CartCheckoutPage: React.FC = () => {
             (!storedFingerprint ||
               storedFingerprint === requestFingerprint)
               ? storedId
-              : crypto.randomUUID();
+              : createIdempotencyUuid();
         }
         orderAttemptFingerprintRef.current = requestFingerprint;
         try {
@@ -1145,7 +1217,7 @@ export const CartCheckoutPage: React.FC = () => {
         }
       } catch {
         if (!orderAttemptIdRef.current) {
-          orderAttemptIdRef.current = crypto.randomUUID();
+          orderAttemptIdRef.current = createIdempotencyUuid();
         }
         orderAttemptFingerprintRef.current = requestFingerprint;
       }
@@ -1184,7 +1256,13 @@ export const CartCheckoutPage: React.FC = () => {
     setTimeout(() => setCopiedOrderNumber(false), 3000);
   };
 
-  if (!completedOrder && (isCustomerAuthRestoring || isCartHydrating)) {
+  const isLoadingCartItems =
+    cart.length > 0 &&
+    detailedCartItems.length === 0 &&
+    (isSyncingSupabase || !hasLoadedCatalogProducts || isResolvingCartProducts);
+  const isRecommendationsLoading = isSyncingSupabase || !hasLoadedCatalogProducts;
+
+  if (!completedOrder && (isCustomerAuthRestoring || isCartHydrating || isLoadingCartItems)) {
     return (
       <div
         className="zaven-page-container flex min-h-[45vh] items-center justify-center py-10"
@@ -1199,10 +1277,42 @@ export const CartCheckoutPage: React.FC = () => {
     );
   }
 
+  const renderRecommendationsSection = (headingId: string) => (
+    <section
+      aria-labelledby={headingId}
+      className="space-y-3.5 border-t border-gray-200 pt-5 dark:border-[#28453B]"
+    >
+      <div className="flex items-center gap-2">
+        <Sparkles className="h-4 w-4 text-[#C89D54]" />
+        <h2 id={headingId} className="text-sm font-extrabold text-gray-900 dark:text-gray-100 sm:text-lg">
+          {t('home.recommendedTitle')}
+        </h2>
+      </div>
+      {recommendedForCart.length > 0 ? (
+        <div className="zaven-product-grid zaven-product-grid-4">
+          {recommendedForCart.map((product) => <ProductCard key={product.id} product={product} />)}
+        </div>
+      ) : isRecommendationsLoading ? (
+        <p role="status" className="rounded-xl border border-gray-200 bg-white/60 px-4 py-5 text-center text-sm text-gray-600 dark:border-[#28453B] dark:bg-[#12211C] dark:text-gray-300">
+          Tavsiya etilgan mahsulotlar yuklanmoqda…
+        </p>
+      ) : (
+        <div className="rounded-xl border border-gray-200 bg-white/60 px-4 py-5 text-center dark:border-[#28453B] dark:bg-[#12211C]">
+          <p className="text-sm text-gray-600 dark:text-gray-300">Hozircha tavsiya uchun mavjud mahsulot yoʻq.</p>
+          <Link to="/catalog" className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#0F6B50] px-4 py-2 text-sm font-bold text-[#0F6B50] dark:border-[#54E1CE] dark:text-[#54E1CE]">
+            Katalogni koʻrish
+          </Link>
+        </div>
+      )}
+    </section>
+  );
+
   // 1. Order Confirmation Screen
   if (completedOrder) {
     const isPendingTransfer =
       completedOrder.paymentVerificationStatus === 'pending_verification';
+    const isVerifiedTransfer = completedOrder.paymentVerificationStatus === 'verified';
+    const isRejectedTransfer = completedOrder.paymentVerificationStatus === 'rejected';
 
     return (
       <div className="zaven-page-container py-6 sm:py-12">
@@ -1246,7 +1356,7 @@ export const CartCheckoutPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="p-5 sm:p-8 space-y-5">
+          <div className="p-4 sm:p-8 space-y-4 sm:space-y-5">
             <div className="p-3.5 rounded-xl bg-brand-green-light/60 border border-brand-green/20 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
               <span className="font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2">
                 <Clock className="w-4 h-4 text-brand-green shrink-0" />
@@ -1260,7 +1370,7 @@ export const CartCheckoutPage: React.FC = () => {
             <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="min-w-0 rounded-xl border border-gray-200 bg-[#F8F9FA] p-4 text-xs sm:text-sm dark:border-[#28453B] dark:bg-[#162923]">
                 <p className="mb-2 text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
-                  {t('cart.step2Title')}
+                  {t('cart.addressHeading')}
                 </p>
                 <p className="break-words font-bold text-gray-900 dark:text-gray-100">
                   {completedOrder.customerName}
@@ -1274,34 +1384,24 @@ export const CartCheckoutPage: React.FC = () => {
                   {completedOrder.address ? `, ${completedOrder.address}` : ''}
                 </p>
               </div>
-              <div className="min-w-0 rounded-xl border border-gray-200 bg-[#F8F9FA] p-4 text-xs sm:text-sm dark:border-[#28453B] dark:bg-[#162923]">
-                <p className="mb-2 text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
+              <div className="min-w-0 space-y-2 rounded-xl border border-gray-200 bg-[#F8F9FA] p-4 text-xs sm:text-sm dark:border-[#28453B] dark:bg-[#162923]">
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-gray-500">
                   {t('cart.paymentHeading')}
                 </p>
                 <p className="break-words font-bold leading-relaxed text-gray-900 dark:text-gray-100 [overflow-wrap:anywhere]">
                   {completedOrder.paymentMethodLabel}
                 </p>
+                {isPendingTransfer && <Badge variant="warning" size="sm">{t('transfer.statusPending')}</Badge>}
+                {isVerifiedTransfer && <Badge variant="success" size="sm">{t('transfer.statusVerified')}</Badge>}
+                {isRejectedTransfer && <Badge variant="danger" size="sm">{t('transfer.statusRejected')}</Badge>}
                 {completedOrder.paymentReceipt && (
-                  <p className="mt-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                    {t('transfer.uploadSuccessReady')}
+                  <p className="break-words text-xs text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]">
+                    {t('transfer.uploadSuccessReady')}: {completedOrder.paymentReceipt.fileName}
                   </p>
                 )}
+                {isPendingTransfer && <p className="break-words text-xs leading-relaxed text-amber-800 dark:text-amber-200">{t('transfer.pendingNotice')}</p>}
               </div>
             </div>
-
-            {isPendingTransfer && (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3 text-xs sm:text-sm text-amber-900">
-                <Clock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <Badge variant="warning" size="md">
-                    {t('transfer.statusPending')}
-                  </Badge>
-                  <p className="text-amber-800 leading-relaxed">
-                    {t('transfer.pendingNotice')}
-                  </p>
-                </div>
-              </div>
-            )}
 
             <div className="bg-[#F8F9FA] dark:bg-[#162923] rounded-xl p-4 sm:p-5 border border-gray-200 dark:border-[#28453B] space-y-2.5 text-xs sm:text-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-gray-700 dark:text-gray-300">
@@ -1310,6 +1410,12 @@ export const CartCheckoutPage: React.FC = () => {
                   {formatUZS(completedOrder.subtotal)}
                 </span>
               </div>
+              {completedOrder.discountAmount > 0 && (
+                <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-lg border border-[#C89D54]/40 bg-[#C89D54]/10 px-3 py-2 text-gray-700 dark:text-gray-200">
+                  <span>Promokod chegirmasi:</span>
+                  <span className="font-bold text-[#8A6427] dark:text-[#E8C47A]">−{formatUZS(completedOrder.discountAmount)}</span>
+                </div>
+              )}
               <div className="flex flex-wrap items-baseline justify-between gap-2 text-gray-700 dark:text-gray-300">
                 <span>
                   {t('cart.deliveryService')} ({completedOrder.region}):
@@ -1353,57 +1459,16 @@ export const CartCheckoutPage: React.FC = () => {
   // 2. Empty Cart View
   if (detailedCartItems.length === 0) {
     return (
-      <div className="zaven-page-container space-y-4 py-6 sm:py-12">
+      <div className="zaven-page-container space-y-5 py-4 sm:py-8">
         <EmptyState
           icon={<ShoppingBag className="w-7 h-7" />}
           title={t('cart.emptyTitle')}
           description={t('cart.emptyDesc')}
+          actionLabel={t('cart.continueShoppingBtn')}
+          onAction={() => navigate('/catalog')}
           compact
         />
-        <div className="flex justify-center">
-          <Button
-            type="button"
-            variant="outline"
-            size="md"
-            leftIcon={<ArrowLeft className="h-4 w-4" />}
-            onClick={() => navigate('/catalog')}
-          >
-            {t('cart.continueShoppingBtn')}
-          </Button>
-        </div>
-        <section
-          aria-labelledby="empty-cart-recommendations-title"
-          className="space-y-3.5 border-t border-gray-200 pt-6 dark:border-[#28453B]"
-        >
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#C89D54]" />
-            <h2
-              id="empty-cart-recommendations-title"
-              className="text-sm font-extrabold text-gray-900 dark:text-gray-100 sm:text-lg"
-            >
-              {t('home.recommendedTitle')}
-            </h2>
-          </div>
-          {recommendedForCart.length > 0 ? (
-            <div className="zaven-product-grid zaven-product-grid-4">
-              {recommendedForCart.map((product) => (
-                <ProductCard key={product.id} product={product} />
-              ))}
-            </div>
-          ) : (
-            <div className="rounded-xl border border-gray-200 bg-white/60 px-4 py-5 text-center dark:border-[#28453B] dark:bg-[#12211C]">
-              <p className="text-sm text-gray-600 dark:text-gray-300">
-                Hozircha tavsiya uchun mavjud mahsulot yoʻq.
-              </p>
-              <Link
-                to="/catalog"
-                className="mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-[#0F6B50] px-4 py-2 text-sm font-bold text-[#0F6B50] dark:border-[#54E1CE] dark:text-[#54E1CE]"
-              >
-                Katalogni koʻrish
-              </Link>
-            </div>
-          )}
-        </section>
+        {renderRecommendationsSection('empty-cart-recommendations-title')}
       </div>
     );
   }
@@ -1466,7 +1531,7 @@ export const CartCheckoutPage: React.FC = () => {
                 type="button"
                 aria-label={step.fullLabel}
                 aria-current={isCurrent ? 'step' : undefined}
-                disabled={step.num > currentStepNumber}
+                disabled={isSubmittingOrder || step.num > currentStepNumber}
                 onClick={() => {
                   if (step.num <= currentStepNumber) {
                     goToStep(step.id);
@@ -1634,7 +1699,7 @@ export const CartCheckoutPage: React.FC = () => {
             </div>
 
             {/* Order Summary */}
-            <aside className="lg:col-span-5 bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-6 shadow-card space-y-4 lg:sticky lg:top-24">
+            <aside className="lg:col-span-5 bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-6 shadow-card space-y-4 lg:sticky lg:top-[calc(var(--zaven-store-header-height,6rem)+0.75rem)]">
               <div className="space-y-1.5 border-b border-gray-100 dark:border-[#28453B] pb-3">
                 <h2 className="text-base sm:text-lg font-extrabold text-gray-900 dark:text-gray-100">
                   {t('cart.summaryTitle')}
@@ -1687,21 +1752,7 @@ export const CartCheckoutPage: React.FC = () => {
             </aside>
           </div>
 
-          {recommendedForCart.length > 0 && (
-            <section className="pt-6 border-t border-gray-200 space-y-3.5">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#C89D54]" />
-                <h2 className="text-sm sm:text-lg font-extrabold text-gray-900">
-                  {t('home.recommendedTitle')}
-                </h2>
-              </div>
-              <div className="zaven-product-grid zaven-product-grid-4">
-                {recommendedForCart.map((recProd) => (
-                  <ProductCard key={recProd.id} product={recProd} />
-                ))}
-              </div>
-            </section>
-          )}
+          {renderRecommendationsSection('cart-recommendations-title')}
         </div>
       )}
 
@@ -1730,12 +1781,18 @@ export const CartCheckoutPage: React.FC = () => {
           </div>
 
           <div className="p-4 sm:p-6 flex flex-col gap-5">
+            {(errors.region || errors.district || errors.address || errors.name || errors.phone || errors.telegram) && (
+              <p role="alert" className="break-words rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-semibold leading-relaxed text-red-700">
+                {errors.region || errors.district || errors.address || errors.name || errors.phone || errors.telegram}
+              </p>
+            )}
             {showAddressEditor && (
               <div
                 ref={addressEditorRef}
-                className="min-w-0 space-y-4 scroll-mt-32 rounded-2xl border border-gray-200 bg-[#F8F9FA] p-4 dark:border-[#28453B] dark:bg-[#162923]"
+                data-checkout-section="address-editor"
+                className="min-w-0 space-y-4 rounded-2xl border border-gray-200 bg-[#F8F9FA] p-4 dark:border-[#28453B] dark:bg-[#162923]"
               >
-                {savedCustomerAddresses.length > 0 && (
+                {savedCustomerAddresses.length > 0 ? (
                   <div className="border-b border-gray-200 pb-3 dark:border-[#28453B]">
                     <h2 className="text-sm font-extrabold text-gray-900 dark:text-gray-100">
                       {isNewAddressMode
@@ -1745,6 +1802,11 @@ export const CartCheckoutPage: React.FC = () => {
                     <p className="mt-1 break-words text-xs text-gray-600 dark:text-gray-300">
                       O‘zgartirishlar faqat shu buyurtma uchun; saqlangan manzilingiz o‘zgarmaydi.
                     </p>
+                  </div>
+                ) : (
+                  <div className="border-b border-gray-200 pb-3 dark:border-[#28453B]">
+                    <h2 className="text-sm font-extrabold text-gray-900 dark:text-gray-100">Yetkazib berish manzili</h2>
+                    <p className="mt-1 text-xs leading-relaxed text-gray-600 dark:text-gray-300">Saqlangan manzil topilmadi. Bu manzil faqat shu buyurtma uchun ishlatiladi.</p>
                   </div>
                 )}
                 <div className="flex flex-col justify-between gap-2.5 border-b border-gray-200 pb-3 dark:border-[#28453B] sm:flex-row sm:items-center">
@@ -1925,6 +1987,10 @@ export const CartCheckoutPage: React.FC = () => {
                             <span className="block break-words text-sm font-bold text-gray-900 dark:text-gray-100">
                               {address.title}
                             </span>
+                            <span className="mt-1 flex flex-wrap gap-1.5">
+                              {address.isDefault && <span className="rounded-full bg-[#C89D54]/20 px-2 py-0.5 text-[10px] font-bold text-[#76551F] dark:text-[#E8C47A]">Asosiy</span>}
+                              {selected && <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">Tanlangan</span>}
+                            </span>
                             <span className="mt-1 block break-words text-xs text-brand-green">
                               {address.region}
                               {address.district ? ` · ${address.district}` : ''}
@@ -1939,7 +2005,7 @@ export const CartCheckoutPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={startNewAddress}
-                      className="min-h-12 w-full min-w-0 break-words rounded-xl border border-[#C89D54]/60 bg-[#0F3D2E] px-4 py-3 text-left text-sm font-bold text-white transition-colors hover:bg-[#16533F] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54]"
+                      className="min-h-12 w-full min-w-0 break-words rounded-xl border border-[#C89D54]/70 bg-[#0F3D2E] px-4 py-3 text-left text-sm font-bold text-white shadow-sm transition-colors hover:border-[#C89D54] hover:bg-[#16533F] hover:text-white active:bg-[#09261C] active:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       + Xaritadan yangi manzil qoʻshish
                     </button>
@@ -1984,14 +2050,14 @@ export const CartCheckoutPage: React.FC = () => {
                           setIsAddressEditing(false);
                           setIsSavedAddressPickerOpen(true);
                         }}
-                        className="min-h-10 rounded-xl border border-gray-300 px-3 text-xs font-bold text-gray-700 dark:border-[#365B4D] dark:text-gray-200"
+                        className="min-h-11 rounded-xl border border-[#B9C9BF] bg-[#F7F9F6] px-3.5 py-2 text-xs font-bold text-[#0F3D2E] transition-colors hover:border-[#0F3D2E] hover:bg-[#E7F1ED] active:bg-[#D5E6DF] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#365B4D] dark:bg-[#12211C] dark:text-[#E7F1ED] dark:hover:border-[#C89D54] dark:hover:bg-[#1A332A] dark:active:bg-[#0D1915]"
                       >
                         Saqlangan manzillardan tanlash
                       </button>
                       <button
                         type="button"
                         onClick={startAddressEditing}
-                        className="min-h-10 rounded-xl bg-brand-green px-4 text-xs font-bold text-white"
+                        className="min-h-11 rounded-xl border border-[#0F3D2E] bg-[#0F3D2E] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#16533F] active:bg-[#09261C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Tahrirlash
                       </button>
@@ -2002,7 +2068,7 @@ export const CartCheckoutPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={startNewAddress}
-                    className="mt-3 min-h-12 w-full min-w-0 break-words rounded-xl border border-[#C89D54]/60 bg-[#0F3D2E] px-4 py-3 text-left text-sm font-bold text-white transition-colors hover:bg-[#16533F] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54]"
+                    className="mt-3 min-h-12 w-full min-w-0 break-words rounded-xl border border-[#C89D54]/70 bg-[#0F3D2E] px-4 py-3 text-left text-sm font-bold text-white shadow-sm transition-colors hover:border-[#C89D54] hover:bg-[#16533F] hover:text-white active:bg-[#09261C] active:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     + Xaritadan yangi manzil qoʻshish
                   </button>
@@ -2046,14 +2112,14 @@ export const CartCheckoutPage: React.FC = () => {
                       }
                     }}
                     placeholder="ZAVEN10"
-                    className="flex-1 min-w-[140px] h-10 rounded-xl border border-gray-300 dark:border-[#2F5246] px-3 text-xs font-semibold uppercase bg-white dark:bg-[#0D1915] text-gray-900 dark:text-gray-100"
+                    className="flex-1 min-w-[140px] h-10 rounded-xl border border-gray-300 dark:border-[#2F5246] px-3 text-xs font-semibold uppercase bg-surface-input dark:bg-[#0D1915] text-gray-900 dark:text-gray-100"
                   />
                   <Button type="button" variant="secondary" size="sm" onClick={() => handleApplyCoupon()}>
                     {t('cart.applyBtn')}
                   </Button>
                 </div>
               )}
-              {couponError && <p className="text-xs text-red-600 font-medium">{couponError}</p>}
+              {couponError && <p role="alert" className="text-xs text-red-600 font-semibold">{couponError}</p>}
             </section>
 
             {/* 1. Full Name & 2. Phone Number */}
@@ -2096,7 +2162,7 @@ export const CartCheckoutPage: React.FC = () => {
                 rows={2}
                 value={customerNote}
                 onChange={(e) => setCustomerNote(e.target.value)}
-                className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-2.5 text-sm text-gray-900 focus:border-brand-green focus:outline-none"
+                className="w-full rounded-xl border border-gray-300 bg-surface-input px-3.5 py-2.5 text-sm text-gray-900 focus:border-brand-green focus:outline-none dark:border-[#2F5246] dark:bg-[#0D1915] dark:text-gray-100"
               />
             </div>
 
@@ -2105,6 +2171,7 @@ export const CartCheckoutPage: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="md"
+                disabled={isSubmittingOrder}
                 leftIcon={<ArrowLeft className="w-4 h-4" />}
                 onClick={() => goToStep('cart')}
               >
@@ -2134,12 +2201,12 @@ export const CartCheckoutPage: React.FC = () => {
           className="max-w-3xl mx-auto bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] overflow-hidden shadow-card"
           noValidate
         >
-          <div className="px-4 py-3.5 sm:px-5 sm:py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
+          <div className="px-4 py-3.5 sm:px-5 sm:py-4 bg-gray-50 border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
               <span className="w-7 h-7 rounded-full bg-[#0F3D2E] text-white text-xs font-extrabold flex items-center justify-center shrink-0">
                 3
               </span>
-              <h1 className="text-sm sm:text-base font-extrabold text-gray-900">
+              <h1 className="min-w-0 break-words text-sm sm:text-base font-extrabold text-gray-900">
                 {t('cart.step3Title')}
               </h1>
             </div>
@@ -2161,15 +2228,15 @@ export const CartCheckoutPage: React.FC = () => {
                 return (
                   <label
                     key={pm.id}
-                    className={`cursor-pointer rounded-xl border-2 p-4 transition-all flex flex-col justify-between ${
+                    className={`min-w-0 cursor-pointer rounded-xl border-2 p-4 transition-all flex flex-col justify-between ${
                       isSelected
                         ? 'border-[#C89D54] bg-brand-green-light/50 shadow-sm'
                         : 'border-gray-200 bg-white hover:border-gray-300'
                     }`}
                   >
-                    <div>
+                    <div className="min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex min-w-0 items-center gap-2.5">
                           <input
                             type="radio"
                             name="paymentMethod"
@@ -2178,12 +2245,12 @@ export const CartCheckoutPage: React.FC = () => {
                             onChange={() => setSelectedPaymentId(pm.id)}
                             className="w-4 h-4 text-brand-green shrink-0"
                           />
-                          <span className="text-sm font-bold text-gray-900">
+                          <span className="min-w-0 break-words text-sm font-bold text-gray-900">
                             {pm.name}
                           </span>
                         </div>
                       </div>
-                      <p className="text-xs text-gray-600 mt-2 pl-6 leading-relaxed">
+                      <p className="mt-2 break-words pl-6 text-xs leading-relaxed text-gray-600">
                         {pm.description}
                       </p>
                     </div>
@@ -2226,7 +2293,7 @@ export const CartCheckoutPage: React.FC = () => {
               <p role="alert" className="text-xs font-bold text-red-600">{errors.payment}</p>
             )}
             {requiresPaymentReceipt && (
-              <div className="space-y-5 rounded-2xl border-2 border-[#C89D54] bg-[#FBF6EC] p-4 sm:p-5 dark:bg-[#17231D]">
+              <div className="min-w-0 space-y-4 sm:space-y-5 rounded-2xl border-2 border-[#C89D54] bg-[#FBF6EC] p-3.5 sm:p-5 dark:bg-[#14251F]">
                 <div className="flex min-w-0 flex-col gap-4 border-b border-[#E5C992] pb-4 dark:border-[#7B663D] sm:flex-row sm:items-center sm:justify-between">
                   <label className="flex min-w-0 cursor-pointer items-center gap-3">
                     <input
@@ -2254,10 +2321,16 @@ export const CartCheckoutPage: React.FC = () => {
                   </div>
                 </div>
 
+                {(bankTransferConfig.transferInstructions?.trim() || selectedPaymentMethod?.description) && (
+                  <p className="min-w-0 break-words text-xs leading-relaxed text-[#2C3E35] dark:text-[#D5E3DC]">
+                    {bankTransferConfig.transferInstructions?.trim() || selectedPaymentMethod?.description}
+                  </p>
+                )}
+
                 {hasConfiguredTransferCards ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {bankTransferConfig.humoCardNumber.trim() && (
-                      <div className="min-w-0 space-y-2 rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-[#28453B] dark:bg-[#0D1915]">
+                      <div className="min-w-0 space-y-2 rounded-xl border border-[#D1DDD5] bg-[#F7F9F6] p-3.5 shadow-sm dark:border-[#28453B] dark:bg-[#0D1915]">
                         <Badge variant="green" size="sm">
                           HUMO
                         </Badge>
@@ -2274,7 +2347,7 @@ export const CartCheckoutPage: React.FC = () => {
                               )
                             }
                             aria-label={`HUMO ${t('transfer.copyCardNumber')}`}
-                            className="shrink-0 rounded-lg bg-surface-page p-2 text-gray-700 hover:bg-[#0F3D2E] hover:text-white dark:bg-[#1A332A] dark:text-gray-100"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D1DDD5] bg-[#E7EEE9] text-[#0F3D2E] transition-colors hover:border-[#0F3D2E] hover:bg-[#0F3D2E] hover:text-white active:bg-[#09261C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] dark:border-[#2F5246] dark:bg-[#1A332A] dark:text-[#E7F1ED] dark:hover:border-[#C89D54] dark:hover:bg-[#234539] dark:hover:text-white"
                           >
                             {copiedCardField === 'HUMO' ? (
                               <Check className="w-4 h-4 text-emerald-600" />
@@ -2295,7 +2368,7 @@ export const CartCheckoutPage: React.FC = () => {
                     )}
 
                     {bankTransferConfig.uzcardCardNumber.trim() && (
-                      <div className="min-w-0 space-y-2 rounded-xl border border-gray-200 bg-white p-3.5 shadow-sm dark:border-[#28453B] dark:bg-[#0D1915]">
+                      <div className="min-w-0 space-y-2 rounded-xl border border-[#D1DDD5] bg-[#F7F9F6] p-3.5 shadow-sm dark:border-[#28453B] dark:bg-[#0D1915]">
                         <Badge variant="info" size="sm">
                           UZCARD
                         </Badge>
@@ -2312,7 +2385,7 @@ export const CartCheckoutPage: React.FC = () => {
                               )
                             }
                             aria-label={`UZCARD ${t('transfer.copyCardNumber')}`}
-                            className="shrink-0 rounded-lg bg-surface-page p-2 text-gray-700 hover:bg-[#0F3D2E] hover:text-white dark:bg-[#1A332A] dark:text-gray-100"
+                            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#D1DDD5] bg-[#E7EEE9] text-[#0F3D2E] transition-colors hover:border-[#0F3D2E] hover:bg-[#0F3D2E] hover:text-white active:bg-[#09261C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] dark:border-[#2F5246] dark:bg-[#1A332A] dark:text-[#E7F1ED] dark:hover:border-[#C89D54] dark:hover:bg-[#234539] dark:hover:text-white"
                           >
                             {copiedCardField === 'UZCARD' ? (
                               <Check className="w-4 h-4 text-emerald-600" />
@@ -2352,7 +2425,7 @@ export const CartCheckoutPage: React.FC = () => {
                   </label>
 
                   {receiptAttachment ? (
-                    <div className="p-3 rounded-xl bg-white border border-emerald-300 flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center justify-between gap-2.5 rounded-xl border border-emerald-300 bg-[#F7F9F6] p-3 dark:border-emerald-700/60 dark:bg-[#0D1915]">
                       <div className="flex items-center gap-3 min-w-0">
                         {receiptAttachment.mimeType.startsWith('image/') ? (
                           <img
@@ -2385,7 +2458,7 @@ export const CartCheckoutPage: React.FC = () => {
                       </button>
                     </div>
                   ) : (
-                    <label className="relative flex w-full cursor-pointer focus-within:ring-2 focus-within:ring-brand-green flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-brand-green/50 bg-white px-4 py-4 text-center transition-colors hover:bg-brand-green-light/30 dark:bg-[#0D1915] dark:hover:bg-[#12211C]">
+                    <label className="relative flex w-full min-w-0 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-[#0F3D2E]/50 bg-[#F7F9F6] px-3.5 py-4 text-center transition-colors hover:border-[#0F3D2E] hover:bg-[#E7F1ED] active:bg-[#D5E6DF] focus-within:ring-2 focus-within:ring-[#C89D54] dark:border-[#C89D54]/60 dark:bg-[#0D1915] dark:hover:border-[#C89D54] dark:hover:bg-[#12211C]">
                       <Upload className="h-5 w-5 text-brand-green dark:text-[#E5C992]" />
                       <span className="text-sm font-bold text-brand-green dark:text-[#E5C992]">
                         {t('transfer.selectFileBtn')}
@@ -2403,7 +2476,7 @@ export const CartCheckoutPage: React.FC = () => {
                   )}
 
                   {(receiptError || errors.receipt) && (
-                    <p className="text-xs font-bold text-red-600">
+                    <p role="alert" className="text-xs font-bold text-red-600">
                       {receiptError || errors.receipt}
                     </p>
                   )}
@@ -2416,6 +2489,7 @@ export const CartCheckoutPage: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="md"
+                disabled={isSubmittingOrder}
                 leftIcon={<ArrowLeft className="w-4 h-4" />}
                 onClick={() => goToStep('address')}
               >
@@ -2546,6 +2620,7 @@ export const CartCheckoutPage: React.FC = () => {
                 type="button"
                 variant="outline"
                 size="md"
+                disabled={isSubmittingOrder}
                 leftIcon={<ArrowLeft className="w-4 h-4" />}
                 onClick={() => goToStep('payment')}
               >
