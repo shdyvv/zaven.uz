@@ -1,32 +1,18 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
+import {
+  CUSTOMER_ORDER_SELECT_COLUMNS,
+  formatUzbekPhoneFromE164,
+  getTelegramCorsHeaders,
+  issueTelegramSessionToken,
+  verifyTelegramInitData,
+} from '../_shared/telegramAuth.ts';
 
 const BOT_TOKEN =
   (Deno.env.get('TELEGRAM_CUSTOMER_BOT_TOKEN') || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
+const SESSION_SECRET = (Deno.env.get('TELEGRAM_SESSION_SECRET') || '').trim();
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
 const ALLOWED_ORIGIN = (Deno.env.get('TELEGRAM_MINI_APP_URL') || '').trim();
-const MAX_AUTH_AGE_SECONDS = 300;
-const MAX_FUTURE_SKEW_SECONDS = 60;
-const MAX_INIT_DATA_LENGTH = 16_384;
-
-const getCorsHeaders = (req: Request) => {
-  const requestOrigin = req.headers.get('origin') || '';
-  let allowedOrigin = '';
-  if (ALLOWED_ORIGIN) {
-    try {
-      const configuredOrigin = new URL(ALLOWED_ORIGIN).origin;
-      if (requestOrigin === configuredOrigin) allowedOrigin = configuredOrigin;
-    } catch {
-      // Invalid configuration denies browser origins.
-    }
-  }
-  return {
-    ...(allowedOrigin ? { 'Access-Control-Allow-Origin': allowedOrigin } : {}),
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-    Vary: 'Origin',
-  };
-};
 
 const jsonResponse = (body: unknown, status: number, headers: HeadersInit) =>
   new Response(JSON.stringify(body), {
@@ -34,136 +20,235 @@ const jsonResponse = (body: unknown, status: number, headers: HeadersInit) =>
     headers: { ...headers, 'Content-Type': 'application/json' },
   });
 
-const toHex = (buffer: ArrayBuffer): string =>
-  Array.from(new Uint8Array(buffer), (byte) => byte.toString(16).padStart(2, '0')).join('');
-
-const timingSafeEqualHex = (a: string, b: string): boolean => {
-  if (a.length !== b.length || a.length === 0) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-};
-
-interface VerifiedTelegramUser {
-  id: number;
-  first_name: string;
-  last_name?: string;
-  username?: string;
-}
-
-const verifyTelegramInitData = async (initData: string, botToken: string) => {
-  if (!initData || initData.length > MAX_INIT_DATA_LENGTH) {
-    return { ok: false as const, error: 'Telegram initData hajmi noto‘g‘ri.' };
-  }
-  const params = new URLSearchParams(initData);
-  const seenKeys = new Set<string>();
-  for (const key of params.keys()) {
-    if (seenKeys.has(key)) return { ok: false as const, error: 'Telegram initData takroriy maydonni o‘z ichiga oladi.' };
-    seenKeys.add(key);
-  }
-
-  const receivedHash = (params.get('hash') || '').trim().toLowerCase();
-  if (!/^[a-f0-9]{64}$/.test(receivedHash)) {
-    return { ok: false as const, error: 'Telegram initData imzo formati noto‘g‘ri.' };
-  }
-  const authDate = Number(params.get('auth_date'));
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (
-    !Number.isInteger(authDate) || authDate <= 0 ||
-    nowSec - authDate > MAX_AUTH_AGE_SECONDS ||
-    authDate - nowSec > MAX_FUTURE_SKEW_SECONDS
-  ) {
-    return { ok: false as const, error: 'Telegram initData muddati tugagan yoki noto‘g‘ri.' };
-  }
-
-  const pairs: string[] = [];
-  params.forEach((value, key) => {
-    if (key !== 'hash') pairs.push(`${key}=${value}`);
-  });
-  pairs.sort();
-  const dataCheckString = pairs.join('\n');
-  const encoder = new TextEncoder();
-  const webAppKey = await crypto.subtle.importKey(
-    'raw', encoder.encode('WebAppData'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
-  );
-  const secretKey = await crypto.subtle.sign('HMAC', webAppKey, encoder.encode(botToken));
-  const checkKey = await crypto.subtle.importKey(
-    'raw', secretKey, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
-  );
-  const expectedHash = toHex(
-    await crypto.subtle.sign('HMAC', checkKey, encoder.encode(dataCheckString))
-  );
-  if (!timingSafeEqualHex(expectedHash, receivedHash)) {
-    return { ok: false as const, error: 'Telegram initData imzosi tasdiqlanmadi.' };
-  }
-
-  const rawUser = params.get('user');
-  if (!rawUser) return { ok: false as const, error: 'Telegram foydalanuvchi maʼlumoti topilmadi.' };
-  let parsedUser: Partial<VerifiedTelegramUser>;
-  try {
-    parsedUser = JSON.parse(rawUser) as Partial<VerifiedTelegramUser>;
-  } catch {
-    return { ok: false as const, error: 'Telegram foydalanuvchi maʼlumoti noto‘g‘ri.' };
-  }
-  if (!Number.isSafeInteger(parsedUser.id) || !parsedUser.id || parsedUser.id <= 0) {
-    return { ok: false as const, error: 'Telegram user ID noto‘g‘ri.' };
-  }
-  return {
-    ok: true as const,
-    user: {
-      id: parsedUser.id,
-      first_name: typeof parsedUser.first_name === 'string' ? parsedUser.first_name : '',
-      last_name: typeof parsedUser.last_name === 'string' ? parsedUser.last_name : undefined,
-      username: typeof parsedUser.username === 'string' ? parsedUser.username : undefined,
-    },
-  };
-};
-
 Deno.serve(async (req) => {
-  const corsHeaders = getCorsHeaders(req);
+  const corsHeaders = getTelegramCorsHeaders(req, ALLOWED_ORIGIN);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') {
     return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, corsHeaders);
   }
-  if (!BOT_TOKEN || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return jsonResponse({ ok: false, error: 'Server configuration incomplete' }, 500, corsHeaders);
+  if (!BOT_TOKEN || SESSION_SECRET.length < 32 || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
+    return jsonResponse(
+      { ok: false, error: 'Server configuration incomplete' },
+      500,
+      corsHeaders
+    );
   }
+
   const body = await req.json().catch(() => null);
   const initData = typeof body?.initData === 'string' ? body.initData.trim() : '';
-  if (!initData) return jsonResponse({ ok: false, error: 'initData is required' }, 400, corsHeaders);
+  if (!initData) {
+    return jsonResponse({ ok: false, error: 'initData is required' }, 400, corsHeaders);
+  }
 
   let verified: Awaited<ReturnType<typeof verifyTelegramInitData>>;
   try {
     verified = await verifyTelegramInitData(initData, BOT_TOKEN);
   } catch {
-    return jsonResponse({ ok: false, error: 'Telegram initData tekshiruvi bajarilmadi.' }, 401, corsHeaders);
+    return jsonResponse(
+      { ok: false, error: 'Telegram initData tekshiruvi bajarilmadi.' },
+      401,
+      corsHeaders
+    );
   }
-  if (!verified.ok) return jsonResponse({ ok: false, error: verified.error }, 401, corsHeaders);
+  if (!verified.ok) {
+    return jsonResponse({ ok: false, error: verified.error }, 401, corsHeaders);
+  }
+
+  const tgUserId = verified.user.id;
+  const profileName =
+    [verified.user.first_name, verified.user.last_name].filter(Boolean).join(' ').trim() ||
+    'ZAVEN Mijoz';
+  const telegramUsername = verified.user.username ? `@${verified.user.username}` : null;
 
   const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
-  const { data: identityRow, error } = await supabaseAdmin
+
+  // 1. Read verified bot contact-consent state (if user shared phone in bot)
+  const { data: identityRow, error: identityError } = await supabaseAdmin
     .from('telegram_bot_identities')
-    .select('phone_shared_at, linked_auth_user_id')
-    .eq('telegram_user_id', verified.user.id)
+    .select('phone_e164, phone_shared_at, linked_auth_user_id')
+    .eq('telegram_user_id', tgUserId)
     .maybeSingle();
-  if (error) {
-    return jsonResponse({ ok: false, error: 'Telegram identity maʼlumotini o‘qib bo‘lmadi.' }, 500, corsHeaders);
+
+  if (identityError) {
+    return jsonResponse(
+      { ok: false, error: 'Telegram identity maʼlumotini o‘qib bo‘lmadi.' },
+      500,
+      corsHeaders
+    );
   }
 
-  // No synthetic Auth user, magic link, automatic phone/name matching, or admin grant.
-  // An RLS-compatible customer session still requires a reviewed OIDC/JWKS or BFF design.
-  return jsonResponse({
-    ok: true,
-    telegramUser: {
-      id: verified.user.id,
-      firstName: verified.user.first_name,
-      lastName: verified.user.last_name || null,
-      username: verified.user.username ? `@${verified.user.username}` : null,
+  if (!identityRow?.phone_shared_at) {
+    return jsonResponse(
+      { ok: false, error: 'Avval Telegram botda /start bosib, telefon raqamingizni ulashing.' },
+      403,
+      corsHeaders
+    );
+  }
+
+  const formattedBotPhone = formatUzbekPhoneFromE164(identityRow.phone_e164);
+
+  // 2. Resolve customer strictly by verified telegram_user_id (never by phone or name alone)
+  const { data: existingCustomer, error: lookupError } = await supabaseAdmin
+    .from('customers')
+    .select('*')
+    .eq('telegram_user_id', tgUserId)
+    .maybeSingle();
+
+  if (lookupError) {
+    return jsonResponse(
+      { ok: false, error: 'Mijoz profilini o‘qib bo‘lmadi.' },
+      500,
+      corsHeaders
+    );
+  }
+
+  let customerRow = existingCustomer;
+
+  if (customerRow) {
+    if (customerRow.is_blocked || customerRow.is_deleted) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            customerRow.blocked_reason ||
+            'Hisobingizga kirish cheklangan. Doʻkon maʼmuriyatiga murojaat qiling.',
+        },
+        403,
+        corsHeaders
+      );
+    }
+
+    // Keep verified bot phone / username in sync without overwriting user-edited name or addresses
+    const patch: Record<string, unknown> = {};
+    if (!customerRow.telegram_verified) patch.telegram_verified = true;
+    if (telegramUsername && customerRow.telegram_username !== telegramUsername) {
+      patch.telegram_username = telegramUsername;
+    }
+    if (formattedBotPhone && !String(customerRow.phone || '').trim()) {
+      patch.phone = formattedBotPhone;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      const { data: updated, error: updateError } = await supabaseAdmin
+        .from('customers')
+        .update(patch)
+        .eq('id', customerRow.id)
+        .select('*')
+        .maybeSingle();
+      if (!updateError && updated) {
+        customerRow = updated;
+      }
+    }
+  } else {
+    const newCustomerId = `tg-${tgUserId}`;
+    const now = new Date().toISOString();
+    const { data: inserted, error: insertError } = await supabaseAdmin
+      .from('customers')
+      .insert({
+        id: newCustomerId,
+        auth_user_id: null,
+        full_name: profileName,
+        phone: formattedBotPhone,
+        email: null,
+        email_verified: false,
+        telegram_user_id: tgUserId,
+        telegram_verified: true,
+        telegram_username: telegramUsername,
+        addresses: [],
+        order_count: 0,
+        total_spent: 0,
+        is_blocked: false,
+        is_deleted: false,
+        created_at: now,
+      })
+      .select('*')
+      .maybeSingle();
+
+    if (insertError?.code === '23505') {
+      // Concurrent first-open race: re-read the single unique customer row.
+      const retry = await supabaseAdmin
+        .from('customers')
+        .select('*')
+        .eq('telegram_user_id', tgUserId)
+        .maybeSingle();
+      if (retry.error || !retry.data) {
+        return jsonResponse(
+          { ok: false, error: 'Mijoz profilini tiklab bo‘lmadi.' },
+          500,
+          corsHeaders
+        );
+      }
+      customerRow = retry.data;
+    } else if (insertError || !inserted) {
+      return jsonResponse(
+        { ok: false, error: 'Mijoz profilini yaratib bo‘lmadi.' },
+        500,
+        corsHeaders
+      );
+    } else {
+      customerRow = inserted;
+    }
+  }
+
+  // Recheck after the insert-race path as well, before issuing any session.
+  if (!customerRow || customerRow.is_blocked || customerRow.is_deleted) {
+    return jsonResponse(
+      {
+        ok: false,
+        error:
+          customerRow?.blocked_reason ||
+          'Hisobingizga kirish cheklangan. Doʻkon maʼmuriyatiga murojaat qiling.',
+      },
+      403,
+      corsHeaders
+    );
+  }
+
+  // 3. Fetch only this verified Telegram customer's non-deleted orders
+  const { data: orderRows, error: ordersError } = await supabaseAdmin
+    .from('orders')
+    .select(CUSTOMER_ORDER_SELECT_COLUMNS)
+    .eq('telegram_user_id', tgUserId)
+    .eq('is_deleted', false)
+    .order('created_at', { ascending: false })
+    .limit(200);
+
+  if (ordersError) {
+    return jsonResponse(
+      { ok: false, error: 'Buyurtmalar tarixini yuklab bo‘lmadi.' },
+      500,
+      corsHeaders
+    );
+  }
+
+  // 4. Issue short-lived server-signed Mini App customer session token
+  //    (Never creates synthetic Auth emails, magic links, or admin privileges.)
+  const { token: sessionToken, expiresAt } = await issueTelegramSessionToken(
+    tgUserId,
+    String(customerRow.id),
+    SESSION_SECRET
+  );
+
+  return jsonResponse(
+    {
+      ok: true,
+      sessionBridgeConfigured: true,
+      sessionToken,
+      expiresAt,
+      telegramUser: {
+        id: tgUserId,
+        firstName: verified.user.first_name,
+        lastName: verified.user.last_name || null,
+        username: telegramUsername,
+      },
+      phoneShared: Boolean(identityRow?.phone_shared_at),
+      hasExplicitAccountLink: Boolean(identityRow?.linked_auth_user_id),
+      customer: customerRow,
+      orders: orderRows || [],
     },
-    phoneShared: Boolean(identityRow?.phone_shared_at),
-    hasExplicitAccountLink: Boolean(identityRow?.linked_auth_user_id),
-    sessionBridgeConfigured: false,
-  }, 200, corsHeaders);
+    200,
+    corsHeaders
+  );
 });

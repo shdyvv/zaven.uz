@@ -26,6 +26,15 @@ import {
 } from '../data/mockData';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import {
+  clearTelegramSession,
+  fetchTelegramMiniAppAccount,
+  getStoredTelegramSession,
+  getTelegramInitDataUserId,
+  isTelegramMiniApp,
+  updateTelegramMiniAppProfile,
+  verifyTelegramMiniAppInitData,
+} from '../lib/telegram';
+import {
   formatOrderNumber,
   formatUZS,
   getPersistenceErrorMessage,
@@ -70,10 +79,12 @@ interface StoreContextType {
   isCustomerAuthRestoring: boolean;
   customerAuthRestoreFailed: boolean;
   hasVerifiedAuthSession: boolean;
+  isTelegramSessionActive: boolean;
   customerAuthError: string | null;
   customerProfileSyncError: string | null;
   clearCustomerAuthError: () => void;
   retryCustomerProfileSync: () => Promise<StoreSaveResult>;
+  retryTelegramMiniAppAuth: () => Promise<StoreSaveResult>;
   isCartHydrating: boolean;
   isResolvingCartProducts: boolean;
 
@@ -537,6 +548,11 @@ function mapRowToCustomer(row: Record<string, unknown>): Customer {
     phone: String(row.phone),
     email: row.email ? String(row.email) : undefined,
     emailVerified: Boolean(row.email_verified ?? false),
+    telegramUserId:
+      row.telegram_user_id !== null && row.telegram_user_id !== undefined
+        ? Number(row.telegram_user_id)
+        : undefined,
+    telegramVerified: Boolean(row.telegram_verified ?? false),
     telegramUsername: row.telegram_username
       ? String(row.telegram_username)
       : undefined,
@@ -564,6 +580,8 @@ function mapCustomerToRow(cust: Customer) {
     phone: cust.phone,
     email: cust.email || null,
     email_verified: Boolean(cust.emailVerified),
+    telegram_user_id: cust.telegramUserId ?? null,
+    telegram_verified: Boolean(cust.telegramVerified),
     telegram_username: cust.telegramUsername || null,
     addresses: cust.addresses,
     order_count: cust.orderCount,
@@ -723,6 +741,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     useState<boolean>(false);
   const [hasVerifiedAuthSession, setHasVerifiedAuthSession] =
     useState<boolean>(false);
+  const [isTelegramSessionActive, setIsTelegramSessionActive] =
+    useState<boolean>(false);
+  const telegramSessionTokenRef = useRef<string | null>(null);
   const [customerAuthError, setCustomerAuthError] = useState<string | null>(null);
   const [customerProfileSyncError, setCustomerProfileSyncError] = useState<string | null>(null);
   const [isCartHydrating, setIsCartHydrating] =
@@ -1147,6 +1168,70 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     []
   );
 
+  const restoreTelegramMiniAppSession = useCallback(async (): Promise<StoreSaveResult> => {
+    if (!isSupabaseConfigured || !supabase || !isTelegramMiniApp()) {
+      return { ok: false, error: 'Telegram Mini App muhiti aniqlanmadi.' };
+    }
+
+    const stored = getStoredTelegramSession();
+    const currentTelegramUserId = getTelegramInitDataUserId();
+    if (stored?.token && stored.telegramUserId === currentTelegramUserId) {
+      const accountRes = await fetchTelegramMiniAppAccount(stored.token);
+      if (accountRes.ok && accountRes.customer) {
+        const mappedCustomer = mapRowToCustomer(accountRes.customer);
+        const mappedOrders = (accountRes.orders || []).map((row) => mapRowToOrder(row));
+        telegramSessionTokenRef.current = stored.token;
+        if (getCartStorageKey(mappedCustomer) !== cartOwnerKeyRef.current) {
+          setIsCartHydrating(true);
+        }
+        setIsTelegramSessionActive(true);
+        setHasVerifiedAuthSession(true);
+        setCustomerAuthError(null);
+        setCustomerProfileSyncError(null);
+        setCurrentCustomer(mappedCustomer);
+        setOrders(mappedOrders);
+        return { ok: true };
+      }
+      clearTelegramSession();
+      telegramSessionTokenRef.current = null;
+    } else if (stored) {
+      // Client-parsed ID is only a cache-mismatch guard; server HMAC verification remains authoritative.
+      clearTelegramSession();
+      telegramSessionTokenRef.current = null;
+    }
+
+    const verified = await verifyTelegramMiniAppInitData();
+    if (!verified.ok || !verified.customer || !verified.sessionToken) {
+      const reason =
+        verified.error || 'Telegram orqali xavfsiz kirish tasdiqlanmadi.';
+      clearTelegramSession();
+      telegramSessionTokenRef.current = null;
+      setIsTelegramSessionActive(false);
+      setCustomerAuthError(reason);
+      return { ok: false, error: reason };
+    }
+
+    const mappedCustomer = mapRowToCustomer(verified.customer);
+    const mappedOrders = (verified.orders || []).map((row) => mapRowToOrder(row));
+    telegramSessionTokenRef.current = verified.sessionToken;
+    if (getCartStorageKey(mappedCustomer) !== cartOwnerKeyRef.current) {
+      setIsCartHydrating(true);
+    }
+    setIsTelegramSessionActive(true);
+    setHasVerifiedAuthSession(true);
+    setCustomerAuthError(null);
+    setCustomerProfileSyncError(null);
+    setCurrentCustomer(mappedCustomer);
+    setOrders(mappedOrders);
+    return { ok: true };
+  }, []);
+
+  const retryTelegramMiniAppAuth = useCallback(async (): Promise<StoreSaveResult> => {
+    clearTelegramSession();
+    telegramSessionTokenRef.current = null;
+    return restoreTelegramMiniAppSession();
+  }, [restoreTelegramMiniAppSession]);
+
   const retryCustomerProfileSync = useCallback(async (): Promise<StoreSaveResult> => {
     if (!isSupabaseConfigured || !supabase) {
       return { ok: false, error: 'Supabase ulanmagan.' };
@@ -1210,8 +1295,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             setHasVerifiedAuthSession(false);
             setCurrentCustomer(null);
           }
+        } else if (!session && isTelegramMiniApp()) {
+          await restoreTelegramMiniAppSession();
         } else if (!session) {
           setHasVerifiedAuthSession(false);
+          setIsTelegramSessionActive(false);
+          telegramSessionTokenRef.current = null;
           setCustomerProfileSyncError(null);
           if (isInitialAuthRestore) setCurrentCustomer(null);
         }
@@ -1347,7 +1436,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       setHasLoadedCatalogProducts(true);
       setIsSyncingSupabase(false);
     }
-  }, [cacheProducts, syncVerifiedCustomerFromAuthUser]);
+  }, [cacheProducts, restoreTelegramMiniAppSession, syncVerifiedCustomerFromAuthUser]);
 
   useEffect(() => {
     if (!isSupabaseConfigured || !supabase) return;
@@ -1770,6 +1859,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const signOutCustomer = async () => {
     setIsCartHydrating(true);
     sessionIdentity.current = null;
+    clearTelegramSession();
+    telegramSessionTokenRef.current = null;
+    setIsTelegramSessionActive(false);
     setHasVerifiedAuthSession(false);
     setCustomerProfileSyncError(null);
     if (isSupabaseConfigured && supabase) {
@@ -1799,6 +1891,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       ...updated,
       telegramUsername: normalizedTg,
     };
+
+    if (
+      isSupabaseConfigured &&
+      currentCustomer.telegramVerified &&
+      !currentCustomer.authUserId
+    ) {
+      const tgToken =
+        telegramSessionTokenRef.current || getStoredTelegramSession()?.token || '';
+      if (!tgToken) {
+        return {
+          ok: false,
+          error: 'Telegram sessiyasi tugagan. Ilovani Telegram orqali qayta oching.',
+        };
+      }
+      const res = await updateTelegramMiniAppProfile(tgToken, {
+        ...(updated.fullName !== undefined ? { fullName: nextCustomer.fullName } : {}),
+        ...(updated.phone !== undefined ? { phone: nextCustomer.phone } : {}),
+        ...(updated.telegramUsername !== undefined
+          ? { telegramUsername: nextCustomer.telegramUsername ?? null }
+          : {}),
+        ...(updated.addresses !== undefined ? { addresses: nextCustomer.addresses } : {}),
+      });
+      if (!res.ok || !res.customer) {
+        return { ok: false, error: res.error || 'Profil saqlanmadi. Qayta urinib koʻring.' };
+      }
+      const saved = mapRowToCustomer(res.customer);
+      setCurrentCustomer(saved);
+      setCustomers((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
+      return { ok: true };
+    }
+
     if (isSupabaseConfigured && supabase) {
       try {
         const { data: authData, error: authError } =
@@ -1985,8 +2108,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       );
       try {
         let response;
+        const tgToken =
+          currentCustomer?.telegramVerified && !currentCustomer?.authUserId
+            ? telegramSessionTokenRef.current || getStoredTelegramSession()?.token || ''
+            : '';
         try {
           response = await supabase.functions.invoke('submit-order-receipt', {
+            ...(tgToken ? { headers: { 'x-telegram-session': tgToken } } : {}),
             body: {
               order: {
                 ...orderData,
@@ -2959,10 +3087,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         isCustomerAuthRestoring,
         customerAuthRestoreFailed,
         hasVerifiedAuthSession,
+        isTelegramSessionActive,
         customerAuthError,
         customerProfileSyncError,
         clearCustomerAuthError,
         retryCustomerProfileSync,
+        retryTelegramMiniAppAuth,
         isCartHydrating,
         isResolvingCartProducts,
         cart,

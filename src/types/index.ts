@@ -183,6 +183,8 @@ export interface Customer {
   email?: string;
   authUserId?: string;
   emailVerified?: boolean;
+  telegramUserId?: number;
+  telegramVerified?: boolean;
   telegramUsername?: string;
   addresses: CustomerAddress[];
   orderCount: number;

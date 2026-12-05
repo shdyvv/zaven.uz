@@ -11,7 +11,7 @@ interface StoreLayoutProps {
 }
 
 export const StoreLayout: React.FC<StoreLayoutProps> = ({ children }) => {
-  const { cart, currentCustomer } = useStore();
+  const { cart } = useStore();
   const { t } = useThemeLanguage();
   const location = useLocation();
 
@@ -20,25 +20,9 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ children }) => {
   // Full informational footer is rendered strictly on the homepage ('/')
   const isHomePage = location.pathname === '/';
   const isCheckoutPage = location.pathname.startsWith('/checkout');
-  let isRecoveryInSession = false;
-  try {
-    isRecoveryInSession =
-      window.sessionStorage.getItem('zaven_password_recovery_active') === '1';
-  } catch {
-    // The URL recovery marker remains available if browser storage is blocked.
-  }
-  const isRecoveryPage =
-    new URLSearchParams(location.search).get('type') === 'recovery' ||
-    new URLSearchParams(location.hash.replace(/^#/, '')).get('type') ===
-      'recovery' ||
-    isRecoveryInSession;
-  const isAuthenticationPage =
-    location.pathname === '/account' &&
-    (!currentCustomer?.emailVerified || isRecoveryPage);
-  const showMobileBottomNav = !isAuthenticationPage;
-  const mobileBottomNavPadding = showMobileBottomNav
-    ? 'pb-[calc(6.75rem+env(safe-area-inset-bottom))]'
-    : 'pb-[max(1.5rem,env(safe-area-inset-bottom))]';
+  // Cabinet stays accessible in customer navigation for both Telegram users and web guests.
+  const showMobileBottomNav = true;
+  const mobileBottomNavPadding = 'pb-[calc(6.75rem+env(safe-area-inset-bottom))]';
 
   return (
     <div

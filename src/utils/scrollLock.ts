@@ -4,6 +4,7 @@ let activeLockCount = 0;
 let savedScrollY = 0;
 let savedBodyStyles: Partial<CSSStyleDeclaration> | null = null;
 let savedHtmlOverscroll = '';
+let savedHtmlScrollBehavior = '';
 
 /**
  * Locks only the background document. No global touchmove/wheel handlers are
@@ -17,6 +18,7 @@ function acquireScrollLock() {
     const { body, documentElement } = document;
     savedScrollY = window.scrollY || window.pageYOffset || 0;
     savedHtmlOverscroll = documentElement.style.overscrollBehavior;
+    savedHtmlScrollBehavior = documentElement.style.scrollBehavior;
     savedBodyStyles = {
       position: body.style.position,
       top: body.style.top,
@@ -57,7 +59,10 @@ function releaseScrollLock() {
   documentElement.style.overscrollBehavior = savedHtmlOverscroll;
   savedHtmlOverscroll = '';
   body.classList.remove('zaven-modal-open');
-  window.scrollTo({ top: savedScrollY, left: 0, behavior: 'instant' as ScrollBehavior });
+  documentElement.style.scrollBehavior = 'auto';
+  window.scrollTo(0, savedScrollY);
+  documentElement.style.scrollBehavior = savedHtmlScrollBehavior;
+  savedHtmlScrollBehavior = '';
 }
 
 export function useBodyScrollLock(isLocked: boolean): void {

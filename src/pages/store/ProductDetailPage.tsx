@@ -25,9 +25,9 @@ import { supabase } from '../../lib/supabase';
 import { useStore, mapRowToProduct } from '../../context/StoreContext';
 import { useThemeLanguage } from '../../context/ThemeLanguageContext';
 import { ProductCard } from '../../components/product/ProductCard';
+import { ProductImageLightbox } from '../../components/product/ProductImageLightbox';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
-import { Modal } from '../../components/ui/Modal';
 import { ProductImage } from '../../components/ui/ProductImage';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { formatUZS, calculateDiscountPercent } from '../../utils/format';
@@ -85,7 +85,6 @@ export const ProductDetailPage: React.FC = () => {
 
   const [selectedImageIdx, setSelectedImageIdx] = useState<number>(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState<boolean>(false);
-  const [isZoomedInLightbox, setIsZoomedInLightbox] = useState<boolean>(false);
   const [pendingQty, setPendingQty] = useState<number>(1);
 
   const [openSection, setOpenSection] = useState<
@@ -101,7 +100,7 @@ export const ProductDetailPage: React.FC = () => {
     }
     setSelectedImageIdx(0);
     setPendingQty(1);
-    setIsZoomedInLightbox(false);
+    setIsLightboxOpen(false);
     setOpenSection('description');
 
     if (product) {
@@ -855,46 +854,16 @@ export const ProductDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* Lightbox Modal */}
-      <Modal
+      {/* Viewport-safe product image viewer */}
+      <ProductImageLightbox
         isOpen={isLightboxOpen}
-        onClose={() => {
-          setIsLightboxOpen(false);
-          setIsZoomedInLightbox(false);
-        }}
-        title={localizedProduct.name}
-        maxWidth="2xl"
-        footer={
-          <div className="w-full flex items-center justify-between">
-            <span className="text-xs text-gray-500">
-              {selectedImageIdx + 1} / {images.length}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setIsLightboxOpen(false);
-                setIsZoomedInLightbox(false);
-              }}
-            >
-              {t('product.close')}
-            </Button>
-          </div>
-        }
-      >
-        <div className="relative rounded-xl overflow-hidden bg-gray-100 border border-gray-200 flex items-center justify-center max-h-[65vh]">
-          <ProductImage
-            src={currentImage}
-            alt={localizedProduct.name}
-            onClick={() => setIsZoomedInLightbox((prev) => !prev)}
-            className={`max-h-[60vh] w-auto object-contain transition-transform duration-300 ${
-              isZoomedInLightbox
-                ? 'scale-125 cursor-zoom-out'
-                : 'scale-100 cursor-zoom-in'
-            }`}
-          />
-        </div>
-      </Modal>
+        images={images}
+        activeIndex={selectedImageIdx}
+        productName={localizedProduct.name}
+        closeLabel={t('product.close')}
+        onSelectIndex={setSelectedImageIdx}
+        onClose={() => setIsLightboxOpen(false)}
+      />
     </div>
   );
 };

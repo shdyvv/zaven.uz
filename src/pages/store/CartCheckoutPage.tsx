@@ -160,7 +160,9 @@ export const CartCheckoutPage: React.FC = () => {
   };
 
   const isCheckoutRoute = location.pathname.startsWith('/checkout');
-  const isCustomerSignedIn = Boolean(currentCustomer?.emailVerified);
+  const isCustomerSignedIn = Boolean(
+    currentCustomer?.emailVerified || currentCustomer?.telegramVerified
+  );
   const [activeStep, setActiveStep] = useState<CheckoutStep>(
     isCheckoutRoute && isCustomerSignedIn ? parseCheckoutStepFromSearch(location.search) : 'cart'
   );
@@ -2728,10 +2730,10 @@ export const CartCheckoutPage: React.FC = () => {
               leftIcon={<User className="w-4 h-4 text-[#C89D54]" />}
               onClick={() => {
                 setIsAuthPromptModalOpen(false);
-                navigate('/account?redirect=/checkout');
+                navigate('/account');
               }}
             >
-              {t('cart.signInToCheckoutBtn')}
+              Telegram orqali kirish (Kabinet)
             </Button>
           </div>
         }
@@ -2746,7 +2748,7 @@ export const CartCheckoutPage: React.FC = () => {
                 {t('cart.authRequiredBadge')}
               </p>
               <p className="text-sm leading-relaxed text-gray-700 dark:text-gray-200">
-                {t('cart.authRequiredDesc')}
+                Buyurtma berish uchun ZAVEN doʻkonini Telegram bot orqali oching. Savatingizdagi mahsulotlar saqlanib qoladi.
               </p>
             </div>
           </div>

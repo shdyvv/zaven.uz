@@ -1,4 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
+import {
+  formatUzbekPhoneFromE164,
+  timingSafeEqualString,
+} from '../_shared/telegramAuth.ts';
 
 const BOT_TOKEN =
   (Deno.env.get('TELEGRAM_CUSTOMER_BOT_TOKEN') || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
@@ -6,13 +10,6 @@ const WEBHOOK_SECRET = (Deno.env.get('TELEGRAM_WEBHOOK_SECRET') || '').trim();
 const MINI_APP_URL = (Deno.env.get('TELEGRAM_MINI_APP_URL') || '').trim();
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
-
-const timingSafeEqualString = (a: string, b: string): boolean => {
-  if (a.length !== b.length || a.length === 0) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-};
 
 const normalizePhoneE164 = (raw: string): string => {
   const digits = raw.replace(/\D/g, '');
@@ -40,7 +37,7 @@ const isValidHttpsUrl = (value: string): boolean => {
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
   if (
-    !BOT_TOKEN || !WEBHOOK_SECRET || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY ||
+    !BOT_TOKEN || WEBHOOK_SECRET.length < 32 || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY ||
     !isValidHttpsUrl(MINI_APP_URL)
   ) {
     return new Response('Bot server configuration incomplete', { status: 500 });
@@ -158,6 +155,21 @@ Deno.serve(async (req) => {
         text: 'Maʼlumotni saqlashda vaqtincha xatolik yuz berdi. Birozdan soʻng /start bosib qayta urinib koʻring.',
       });
       return new Response('OK');
+    }
+
+    // If a customer profile is already bound to this verified telegram_user_id,
+    // refresh its phone/username without ever matching other customers by phone/name.
+    const formattedPhone = formatUzbekPhoneFromE164(phoneE164);
+    if (formattedPhone) {
+      await supabaseAdmin
+        .from('customers')
+        .update({
+          phone: formattedPhone,
+          telegram_verified: true,
+          ...(username ? { telegram_username: username } : {}),
+        })
+        .eq('telegram_user_id', fromId)
+        .eq('is_deleted', false);
     }
 
     await telegramApi('setChatMenuButton', {
