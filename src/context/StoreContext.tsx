@@ -3088,7 +3088,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     setStockLogs(INITIAL_STOCK_LOGS);
     setInquiries(INITIAL_INQUIRIES);
     setStoreSettings(INITIAL_STORE_SETTINGS);
-    setCart([{ productId: 'prod-1', quantity: 1 }]);
+    setCart([]);
     setFavoriteIds([]);
     saveFavoritesForCustomer(null, []);
     setCurrentCustomer(null);

@@ -4,6 +4,7 @@ import {
   formatUzbekPhoneFromE164,
   getTelegramCorsHeaders,
   issueTelegramSessionToken,
+  normalizeUzbekPhoneE164,
   verifyTelegramInitData,
 } from '../_shared/telegramAuth.ts';
 
@@ -88,7 +89,15 @@ Deno.serve(async (req) => {
     );
   }
 
-  const formattedBotPhone = formatUzbekPhoneFromE164(identityRow.phone_e164);
+  const normalizedBotPhone = normalizeUzbekPhoneE164(identityRow.phone_e164);
+  if (!normalizedBotPhone) {
+    return jsonResponse(
+      { ok: false, error: 'Telegram botda O‘zbekiston (+998) telefon raqamingizni qayta ulashing.' },
+      403,
+      corsHeaders
+    );
+  }
+  const formattedBotPhone = formatUzbekPhoneFromE164(normalizedBotPhone);
 
   // 2. Resolve customer strictly by verified telegram_user_id (never by phone or name alone)
   const { data: existingCustomer, error: lookupError } = await supabaseAdmin

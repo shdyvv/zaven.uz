@@ -60,13 +60,17 @@ export const timingSafeEqualString = (a: string, b: string): boolean => {
   return diff === 0;
 };
 
-export const formatUzbekPhoneFromE164 = (raw: string | null | undefined): string => {
+/** Accept only Uzbekistan numbers in E.164 form (+998 followed by 9 digits). */
+export const normalizeUzbekPhoneE164 = (raw: string | null | undefined): string | null => {
   const digits = String(raw || '').replace(/\D/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('998') && digits.length === 12) {
-    return `+998 ${digits.slice(3, 5)} ${digits.slice(5, 8)}-${digits.slice(8, 10)}-${digits.slice(10, 12)}`;
-  }
-  return `+${digits}`;
+  return /^998\d{9}$/.test(digits) ? `+${digits}` : null;
+};
+
+export const formatUzbekPhoneFromE164 = (raw: string | null | undefined): string => {
+  const normalized = normalizeUzbekPhoneE164(raw);
+  if (!normalized) return '';
+  const digits = normalized.slice(1);
+  return `+998 ${digits.slice(3, 5)} ${digits.slice(5, 8)}-${digits.slice(8, 10)}-${digits.slice(10, 12)}`;
 };
 
 export const normalizeHttpsOrigin = (value: string): string => {

@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
 import {
   formatUzbekPhoneFromE164,
   normalizeHttpsOrigin,
+  normalizeUzbekPhoneE164,
   timingSafeEqualString,
 } from '../_shared/telegramAuth.ts';
 
@@ -28,11 +29,6 @@ const escapeHtml = (value: string): string =>
 
 const buildClickableTelegramMention = (userId: number, displayName: string): string =>
   `<a href="tg://user?id=${userId}">${escapeHtml(displayName)}</a>`;
-
-const normalizePhoneE164 = (raw: string): string => {
-  const digits = raw.replace(/\D/g, '');
-  return digits ? `+${digits}` : '';
-};
 
 const telegramApi = async (method: string, payload: Record<string, unknown>) => {
   const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
@@ -61,29 +57,19 @@ const safeTelegramApi = async (
 };
 
 const sendStoreWelcomeMessage = async (chatId: number, text: string): Promise<void> => {
-  try {
-    const sent = await telegramApi('sendMessage', {
-      chat_id: chatId,
-      parse_mode: 'HTML',
-      text,
-      // Remove the contact-sharing keyboard before attaching the inline Mini App button.
-      reply_markup: { remove_keyboard: true },
-    });
-    const messageId = sent?.result?.message_id;
-    if (!messageId) throw new Error('Telegram did not return a message id');
-
-    await telegramApi('editMessageReplyMarkup', {
-      chat_id: chatId,
-      message_id: messageId,
-      reply_markup: {
-        inline_keyboard: [[{
-          text: OPEN_STORE_INLINE_BUTTON_TEXT,
-          web_app: { url: MINI_APP_URL },
-        }]],
-      },
-    });
-  } catch (error) {
-    console.error('Telegram store welcome button warning:', error instanceof Error ? error.message : 'unknown');
+  const sent = await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text,
+    reply_markup: {
+      inline_keyboard: [[{
+        text: OPEN_STORE_INLINE_BUTTON_TEXT,
+        web_app: { url: MINI_APP_URL },
+      }]],
+    },
+  });
+  if (!sent) {
+    console.error('Failed to send verified Telegram welcome with Mini App button');
   }
 };
 
@@ -274,11 +260,11 @@ Deno.serve(async (req) => {
       return new Response('OK');
     }
 
-    const phoneE164 = normalizePhoneE164(String(message.contact.phone_number || ''));
+    const phoneE164 = normalizeUzbekPhoneE164(String(message.contact.phone_number || ''));
     if (!phoneE164) {
       await safeTelegramApi('sendMessage', {
         chat_id: chatId,
-        text: `Telefon raqami aniqlanmadi. Iltimos, «${CONTACT_BUTTON_TEXT}» tugmasini qayta bosing.`,
+        text: `Faqat O‘zbekiston (+998) raqami qabul qilinadi. Iltimos, «${CONTACT_BUTTON_TEXT}» tugmasi orqali +998 raqamingizni yuboring.`,
         reply_markup: {
           keyboard: [[{ text: CONTACT_BUTTON_TEXT, request_contact: true }]],
           resize_keyboard: true,

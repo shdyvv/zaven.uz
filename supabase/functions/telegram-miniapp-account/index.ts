@@ -1,7 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
 import {
   CUSTOMER_ORDER_SELECT_COLUMNS,
+  formatUzbekPhoneFromE164,
   getTelegramCorsHeaders,
+  normalizeUzbekPhoneE164,
   verifyTelegramSessionToken,
 } from '../_shared/telegramAuth.ts';
 
@@ -182,14 +184,15 @@ Deno.serve(async (req) => {
     if (updates.phone !== undefined) {
       const phone =
         typeof updates.phone === 'string' ? updates.phone.trim() : '';
-      if (phone.replace(/\D/g, '').length < 9 || phone.length > 24) {
+      const normalizedPhone = normalizeUzbekPhoneE164(phone);
+      if (!normalizedPhone) {
         return jsonResponse(
-          { ok: false, error: 'Telefon raqami noto‘g‘ri formatda.' },
+          { ok: false, error: 'Faqat O‘zbekiston (+998) telefon raqami qabul qilinadi.' },
           400,
           corsHeaders
         );
       }
-      patch.phone = phone;
+      patch.phone = formatUzbekPhoneFromE164(normalizedPhone);
     }
 
     if (updates.telegramUsername !== undefined) {
