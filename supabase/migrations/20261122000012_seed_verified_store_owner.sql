@@ -4,7 +4,7 @@ begin;
 
 do $$
 declare
-  v_owner_email text := lower(trim('REPLACE_WITH_VERIFIED_OWNER_EMAIL'));
+  v_owner_email text := lower(trim('shodiyevartur1@gmail.com'));
   v_verified_email text;
 begin
   if v_owner_email = 'replace_with_verified_owner_email' then
