@@ -9,6 +9,7 @@ const SESSION_SECRET = (Deno.env.get('TELEGRAM_SESSION_SECRET') || '').trim();
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
 const ALLOWED_ORIGIN = (Deno.env.get('TELEGRAM_MINI_APP_URL') || '').trim();
+const EXTRA_ALLOWED_ORIGINS = (Deno.env.get('TELEGRAM_ALLOWED_ORIGINS') || '').trim();
 
 const jsonResponse = (body: unknown, status: number, headers: HeadersInit) =>
   new Response(JSON.stringify(body), {
@@ -71,7 +72,7 @@ const sanitizeAddresses = (value: unknown) => {
 };
 
 Deno.serve(async (req) => {
-  const corsHeaders = getTelegramCorsHeaders(req, ALLOWED_ORIGIN);
+  const corsHeaders = getTelegramCorsHeaders(req, ALLOWED_ORIGIN, EXTRA_ALLOWED_ORIGINS);
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') {
     return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, corsHeaders);

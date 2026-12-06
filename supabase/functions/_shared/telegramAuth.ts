@@ -67,27 +67,35 @@ export const formatUzbekPhoneFromE164 = (raw: string | null | undefined): string
   return `+${digits}`;
 };
 
+export const normalizeHttpsOrigin = (value: string): string => {
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === 'https:' ? parsed.origin : '';
+  } catch {
+    return '';
+  }
+};
+
 export const getTelegramCorsHeaders = (
   req: Request,
-  configuredMiniAppUrl: string
+  configuredMiniAppUrl: string,
+  extraAllowedOrigins = ''
 ): Record<string, string> => {
-  const requestOrigin = req.headers.get('origin') || '';
-  let allowedOrigin = '';
-  if (configuredMiniAppUrl) {
-    try {
-      const configuredOrigin = new URL(configuredMiniAppUrl).origin;
-      if (requestOrigin === configuredOrigin) {
-        allowedOrigin = configuredOrigin;
-      }
-    } catch {
-      // Invalid URL configuration denies browser origins.
-    }
+  const requestOrigin = (req.headers.get('origin') || '').trim();
+  const allowedOrigins = new Set<string>();
+  const primaryOrigin = normalizeHttpsOrigin(configuredMiniAppUrl);
+  if (primaryOrigin) allowedOrigins.add(primaryOrigin);
+  for (const candidate of extraAllowedOrigins.split(',')) {
+    const normalized = normalizeHttpsOrigin(candidate);
+    if (normalized) allowedOrigins.add(normalized);
   }
+  const allowedOrigin = requestOrigin && allowedOrigins.has(requestOrigin) ? requestOrigin : '';
   return {
     ...(allowedOrigin ? { 'Access-Control-Allow-Origin': allowedOrigin } : {}),
     'Access-Control-Allow-Headers':
       'authorization, x-client-info, apikey, content-type, x-telegram-session',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
 };

@@ -1213,6 +1213,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       telegramSessionTokenRef.current = null;
       setIsTelegramSessionActive(false);
       setCustomerAuthError(reason);
+      setIsCartHydrating(false);
       return { ok: false, error: reason };
     }
 
@@ -1295,7 +1296,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         session = restoredSession;
         sessionIdentity.current = session?.user?.id || null;
 
-        if (session?.user && !isPasswordRecoveryActive()) {
+        if (isTelegramMiniApp()) {
+          // Telegram's signed identity must win over any stale Supabase Auth session in its WebView.
+          await restoreTelegramMiniAppSession();
+        } else if (session?.user && !isPasswordRecoveryActive()) {
           if (session.user.email_confirmed_at) {
             setHasVerifiedAuthSession(true);
             await syncVerifiedCustomerFromAuthUser(session.user);
@@ -1303,8 +1307,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             setHasVerifiedAuthSession(false);
             setCurrentCustomer(null);
           }
-        } else if (!session && isTelegramMiniApp()) {
-          await restoreTelegramMiniAppSession();
         } else if (!session) {
           setHasVerifiedAuthSession(false);
           setIsTelegramSessionActive(false);
@@ -1410,7 +1412,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         );
       }
 
-      if (session?.user && !isPasswordRecoveryActive()) {
+      if (session?.user && !isPasswordRecoveryActive() && !isTelegramMiniApp()) {
         const [ordersRes, custRes, logsRes, inqRes] = await Promise.all([
           supabase
             .from('orders')
@@ -1924,7 +1926,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!res.ok || !res.customer) {
         return { ok: false, error: res.error || 'Profil saqlanmadi. Qayta urinib koʻring.' };
       }
-      const saved = mapRowToCustomer(res.customer);
+      const saved = {
+        ...mapRowToCustomer(res.customer),
+        telegramPhotoUrl: currentCustomer?.telegramPhotoUrl,
+      };
       setCurrentCustomer(saved);
       setCustomers((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
       return { ok: true };

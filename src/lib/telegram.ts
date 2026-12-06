@@ -133,6 +133,49 @@ export const clearTelegramSession = (): void => {
   }
 };
 
+const extractEdgeFunctionError = async (
+  error: unknown,
+  data: unknown,
+  fallback: string
+): Promise<string> => {
+  if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') {
+    return (data as { error: string }).error;
+  }
+
+  if (error && typeof error === 'object') {
+    const context = (error as { context?: unknown }).context;
+    if (context instanceof Response) {
+      try {
+        const body = (await context.clone().json()) as { error?: unknown; message?: unknown };
+        if (typeof body?.error === 'string' && body.error.trim()) return body.error.trim();
+        if (typeof body?.message === 'string' && body.message.trim()) return body.message.trim();
+      } catch {
+        try {
+          const text = (await context.clone().text()).trim();
+          if (text) return text.slice(0, 240);
+        } catch {
+          // Use the response status when the body cannot be read.
+        }
+      }
+      if (context.status === 401) return 'Telegram sessiyasi tasdiqlanmadi (401). Ilovani Telegramdan qayta oching.';
+      if (context.status === 403) return 'Hisobga kirish rad etildi (403).';
+      if (context.status >= 500) return `Serverda vaqtincha xatolik (${context.status}). Qayta urinib koʻring.`;
+    }
+
+    const name = (error as { name?: unknown }).name;
+    const message = (error as { message?: unknown }).message;
+    if (
+      name === 'FunctionsFetchError' ||
+      (typeof message === 'string' && /failed to send a request|failed to fetch/i.test(message))
+    ) {
+      return 'Server bilan aloqa oʻrnatilmadi. Internet yoki Mini App URL sozlamasini tekshiring.';
+    }
+    if (typeof message === 'string' && message.trim()) return message.trim();
+  }
+
+  return fallback;
+};
+
 /** Verifies Telegram's signed initData on the trusted Edge Function. */
 export const verifyTelegramMiniAppInitData =
   async (): Promise<VerifiedTelegramMiniAppState> => {
@@ -152,10 +195,11 @@ export const verifyTelegramMiniAppInitData =
       if (error || !data?.ok) {
         return {
           ok: false,
-          error:
-            (typeof data?.error === 'string' && data.error) ||
-            error?.message ||
-            'Telegram imzosi serverda tasdiqlanmadi.',
+          error: await extractEdgeFunctionError(
+            error,
+            data,
+            'Telegram imzosi serverda tasdiqlanmadi.'
+          ),
         };
       }
       const result = data as VerifiedTelegramMiniAppState;
@@ -200,10 +244,11 @@ export const fetchTelegramMiniAppAccount = async (
     if (error || !data?.ok) {
       return {
         ok: false,
-        error:
-          (typeof data?.error === 'string' && data.error) ||
-          error?.message ||
-          'Telegram hisob maʼlumotlarini yuklab bo‘lmadi.',
+        error: await extractEdgeFunctionError(
+          error,
+          data,
+          'Telegram hisob maʼlumotlarini yuklab bo‘lmadi.'
+        ),
       };
     }
     return data as TelegramAccountResponse;
@@ -236,10 +281,11 @@ export const updateTelegramMiniAppProfile = async (
     if (error || !data?.ok) {
       return {
         ok: false,
-        error:
-          (typeof data?.error === 'string' && data.error) ||
-          error?.message ||
-          'Profil maʼlumotlarini saqlab bo‘lmadi.',
+        error: await extractEdgeFunctionError(
+          error,
+          data,
+          'Profil maʼlumotlarini saqlab bo‘lmadi.'
+        ),
       };
     }
     return data as TelegramAccountResponse;

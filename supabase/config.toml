@@ -1,2 +1,17 @@
 # Supabase CLI project config for ZAVEN. Link the hosted project via GitHub secrets.
 project_id = "zaven-store"
+
+[functions.admin-owner-guard]
+verify_jwt = true
+
+[functions.telegram-bot-webhook]
+verify_jwt = false
+
+[functions.telegram-miniapp-verify]
+verify_jwt = false
+
+[functions.telegram-miniapp-account]
+verify_jwt = false
+
+[functions.submit-order-receipt]
+verify_jwt = false

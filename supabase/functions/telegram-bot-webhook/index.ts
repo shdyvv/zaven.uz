@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
 import {
   formatUzbekPhoneFromE164,
+  normalizeHttpsOrigin,
   timingSafeEqualString,
 } from '../_shared/telegramAuth.ts';
 
@@ -8,8 +9,13 @@ const BOT_TOKEN =
   (Deno.env.get('TELEGRAM_CUSTOMER_BOT_TOKEN') || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
 const WEBHOOK_SECRET = (Deno.env.get('TELEGRAM_WEBHOOK_SECRET') || '').trim();
 const MINI_APP_URL = (Deno.env.get('TELEGRAM_MINI_APP_URL') || '').trim();
+const WELCOME_STICKER_ID = (Deno.env.get('TELEGRAM_WELCOME_STICKER_ID') || '').trim();
+const SUCCESS_STICKER_ID = (Deno.env.get('TELEGRAM_SUCCESS_STICKER_ID') || '').trim();
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
+
+const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
+const OPEN_APP_BUTTON_TEXT = 'Ilovani ochish';
 
 const normalizePhoneE164 = (raw: string): string => {
   const digits = raw.replace(/\D/g, '');
@@ -22,23 +28,70 @@ const telegramApi = async (method: string, payload: Record<string, unknown>) => 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(`Telegram API ${method} failed`);
-  return response.json();
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.ok) {
+    throw new Error(data?.description || `Telegram API ${method} failed (${response.status})`);
+  }
+  return data;
 };
 
-const isValidHttpsUrl = (value: string): boolean => {
+const safeTelegramApi = async (
+  method: string,
+  payload: Record<string, unknown>
+): Promise<boolean> => {
   try {
-    return new URL(value).protocol === 'https:';
-  } catch {
+    await telegramApi(method, payload);
+    return true;
+  } catch (error) {
+    console.error(`Telegram API ${method} warning:`, error instanceof Error ? error.message : 'unknown');
     return false;
   }
+};
+
+const sendOptionalSticker = async (
+  chatId: number,
+  stickerId: string,
+  replyMarkup?: Record<string, unknown>
+): Promise<boolean> => {
+  if (!stickerId) return false;
+  return safeTelegramApi('sendSticker', {
+    chat_id: chatId,
+    sticker: stickerId,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+};
+
+const claimWebhookUpdate = async (
+  supabaseAdmin: ReturnType<typeof createClient>,
+  updateId: unknown,
+  telegramUserId: number,
+  updateKind: string
+): Promise<'claimed' | 'duplicate'> => {
+  const numericId = Number(updateId);
+  if (!Number.isSafeInteger(numericId) || numericId <= 0) {
+    return 'claimed';
+  }
+  const { error } = await supabaseAdmin.from('telegram_webhook_updates').insert({
+    update_id: numericId,
+    telegram_user_id: telegramUserId,
+    update_kind: updateKind,
+  });
+
+  if (!error) return 'claimed';
+  if (error.code === '23505') return 'duplicate';
+
+  console.error('Webhook update deduplication warning:', error.code || error.message);
+  return 'claimed';
 };
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
   if (
-    !BOT_TOKEN || WEBHOOK_SECRET.length < 32 || !SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY ||
-    !isValidHttpsUrl(MINI_APP_URL)
+    !BOT_TOKEN ||
+    WEBHOOK_SECRET.length < 32 ||
+    !SUPABASE_URL ||
+    !SUPABASE_SERVICE_ROLE_KEY ||
+    !normalizeHttpsOrigin(MINI_APP_URL)
   ) {
     return new Response('Bot server configuration incomplete', { status: 500 });
   }
@@ -51,20 +104,19 @@ Deno.serve(async (req) => {
   const update = await req.json().catch(() => null);
   if (!update || typeof update !== 'object') return new Response('Bad Request', { status: 400 });
 
-  // This one-time operation is protected by the same high-entropy secret as the webhook.
   if (update.action === 'configure_bot_menu') {
-    const deleteRes = await telegramApi('deleteMyCommands', {});
-    const menuRes = await telegramApi('setChatMenuButton', {
+    const deleteOk = await safeTelegramApi('deleteMyCommands', {});
+    const menuOk = await safeTelegramApi('setChatMenuButton', {
       menu_button: {
         type: 'web_app',
-        text: 'Ilovani ochish',
+        text: OPEN_APP_BUTTON_TEXT,
         web_app: { url: MINI_APP_URL },
       },
     });
     return Response.json({
-      ok: Boolean(deleteRes?.ok && menuRes?.ok),
-      deleteCommandsOk: Boolean(deleteRes?.ok),
-      menuButtonOk: Boolean(menuRes?.ok),
+      ok: Boolean(deleteOk && menuOk),
+      deleteCommandsOk: deleteOk,
+      menuButtonOk: menuOk,
     });
   }
 
@@ -88,35 +140,73 @@ Deno.serve(async (req) => {
       ? `@${message.from.username.trim()}`
       : null;
 
-  if (typeof message.text === 'string' && /^\/start(?:\s|$)/i.test(message.text.trim())) {
-    await telegramApi('setChatMenuButton', {
+  const isStartCommand =
+    typeof message.text === 'string' && /^\/start(?:\s|$)/i.test(message.text.trim());
+  const hasContact = Boolean(message.contact);
+
+  if (!isStartCommand && !hasContact) {
+    return new Response('OK');
+  }
+
+  const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+
+  const claimStatus = await claimWebhookUpdate(
+    supabaseAdmin,
+    update.update_id,
+    fromId,
+    isStartCommand ? 'start' : 'contact'
+  );
+  if (claimStatus === 'duplicate') {
+    return new Response('OK');
+  }
+
+  if (isStartCommand) {
+    await safeTelegramApi('setChatMenuButton', {
       chat_id: chatId,
       menu_button: {
         type: 'web_app',
-        text: 'Ilovani ochish',
+        text: OPEN_APP_BUTTON_TEXT,
         web_app: { url: MINI_APP_URL },
       },
     });
-    await telegramApi('sendMessage', {
+
+    await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
+
+    await safeTelegramApi('sendMessage', {
       chat_id: chatId,
-      text: 'Assalomu alaykum! ZAVEN onlayn do‘koniga kirish uchun quyidagi tugma orqali telefon raqamingizni ulashing.',
+      text: [
+        'Assalomu alaykum! ZAVEN onlayn doʻkoniga xush kelibsiz.',
+        '',
+        'Shaxsiy kabinet va buyurtmalaringizni bogʻlash uchun quyidagi tugma orqali telefon raqamingizni ulashing.',
+      ].join('\n'),
       reply_markup: {
-        keyboard: [[{ text: 'Raqamimni ulashish', request_contact: true }]],
+        keyboard: [[{ text: CONTACT_BUTTON_TEXT, request_contact: true }]],
         resize_keyboard: true,
         one_time_keyboard: true,
       },
     });
+
     return new Response('OK');
   }
 
-  if (message.contact) {
-    const contactUserId = Number(message.contact.user_id);
-    if (!Number.isInteger(contactUserId) || contactUserId !== fromId) {
-      await telegramApi('sendMessage', {
+  if (hasContact) {
+    const contactUserId =
+      message.contact.user_id !== undefined && message.contact.user_id !== null
+        ? Number(message.contact.user_id)
+        : NaN;
+
+    if (!Number.isSafeInteger(contactUserId) || contactUserId !== fromId) {
+      await safeTelegramApi('sendMessage', {
         chat_id: chatId,
-        text: 'Boshqa shaxsning kontakti qabul qilinmaydi. «Raqamimni ulashish» tugmasi orqali o‘z raqamingizni yuboring.',
+        text: [
+          'Kechirasiz, boshqa shaxsning kontakti qabul qilinmaydi.',
+          '',
+          `Iltimos, «${CONTACT_BUTTON_TEXT}» tugmasi orqali faqat oʻzingizning telefon raqamingizni yuboring.`,
+        ].join('\n'),
         reply_markup: {
-          keyboard: [[{ text: 'Raqamimni ulashish', request_contact: true }]],
+          keyboard: [[{ text: CONTACT_BUTTON_TEXT, request_contact: true }]],
           resize_keyboard: true,
           one_time_keyboard: true,
         },
@@ -126,39 +216,43 @@ Deno.serve(async (req) => {
 
     const phoneE164 = normalizePhoneE164(String(message.contact.phone_number || ''));
     if (!phoneE164) {
-      await telegramApi('sendMessage', {
+      await safeTelegramApi('sendMessage', {
         chat_id: chatId,
-        text: 'Telefon raqami aniqlanmadi. «Raqamimni ulashish» tugmasini qayta bosing.',
+        text: `Telefon raqami aniqlanmadi. Iltimos, «${CONTACT_BUTTON_TEXT}» tugmasini qayta bosing.`,
+        reply_markup: {
+          keyboard: [[{ text: CONTACT_BUTTON_TEXT, request_contact: true }]],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        },
       });
       return new Response('OK');
     }
 
-    const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
     const now = new Date().toISOString();
-    const { error } = await supabaseAdmin.from('telegram_bot_identities').upsert(
-      {
-        telegram_user_id: fromId,
-        first_name: firstName,
-        last_name: lastName,
-        username,
-        phone_e164: phoneE164,
-        phone_shared_at: now,
-        updated_at: now,
-      },
-      { onConflict: 'telegram_user_id' }
-    );
-    if (error) {
-      await telegramApi('sendMessage', {
+    const { error: upsertError } = await supabaseAdmin
+      .from('telegram_bot_identities')
+      .upsert(
+        {
+          telegram_user_id: fromId,
+          first_name: firstName,
+          last_name: lastName,
+          username,
+          phone_e164: phoneE164,
+          phone_shared_at: now,
+          updated_at: now,
+        },
+        { onConflict: 'telegram_user_id' }
+      );
+
+    if (upsertError) {
+      console.error('telegram_bot_identities upsert error:', upsertError.code || upsertError.message);
+      await safeTelegramApi('sendMessage', {
         chat_id: chatId,
         text: 'Maʼlumotni saqlashda vaqtincha xatolik yuz berdi. Birozdan soʻng /start bosib qayta urinib koʻring.',
       });
       return new Response('OK');
     }
 
-    // If a customer profile is already bound to this verified telegram_user_id,
-    // refresh its phone/username without ever matching other customers by phone/name.
     const formattedPhone = formatUzbekPhoneFromE164(phoneE164);
     if (formattedPhone) {
       await supabaseAdmin
@@ -172,26 +266,51 @@ Deno.serve(async (req) => {
         .eq('is_deleted', false);
     }
 
-    await telegramApi('setChatMenuButton', {
+    await safeTelegramApi('setChatMenuButton', {
       chat_id: chatId,
       menu_button: {
         type: 'web_app',
-        text: 'Ilovani ochish',
+        text: OPEN_APP_BUTTON_TEXT,
         web_app: { url: MINI_APP_URL },
       },
     });
-    await telegramApi('sendMessage', {
-      chat_id: chatId,
-      text: `Salom, ${profileName}! ZAVEN onlayn do‘koniga xush kelibsiz.`,
-      reply_markup: { remove_keyboard: true },
-    });
-    await telegramApi('sendMessage', {
-      chat_id: chatId,
-      text: 'Do‘konni ochish uchun quyidagi tugmani bosing:',
-      reply_markup: {
-        inline_keyboard: [[{ text: 'Ilovani ochish', web_app: { url: MINI_APP_URL } }]],
-      },
-    });
+
+    const sentSuccessSticker = await sendOptionalSticker(
+      chatId,
+      SUCCESS_STICKER_ID,
+      { remove_keyboard: true }
+    );
+
+    if (sentSuccessSticker) {
+      await safeTelegramApi('sendMessage', {
+        chat_id: chatId,
+        text: [
+          `Rahmat, ${profileName}! Raqamingiz tasdiqlandi.`,
+          '',
+          'Endi ZAVEN doʻkoniga kirib, mahsulotlarni tanlashingiz va buyurtmalaringizni kuzatishingiz mumkin.',
+        ].join('\n'),
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: OPEN_APP_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
+          ],
+        },
+      });
+    } else {
+      await safeTelegramApi('sendMessage', {
+        chat_id: chatId,
+        text: `Rahmat, ${profileName}! Raqamingiz tasdiqlandi.`,
+        reply_markup: { remove_keyboard: true },
+      });
+      await safeTelegramApi('sendMessage', {
+        chat_id: chatId,
+        text: 'ZAVEN doʻkoniga kirish uchun quyidagi tugmani bosing:',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: OPEN_APP_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
+          ],
+        },
+      });
+    }
   }
 
   return new Response('OK');
