@@ -16,6 +16,19 @@ const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
 const OPEN_APP_BUTTON_TEXT = 'Ilovani ochish';
+const OPEN_CABINET_BUTTON_TEXT = 'Kabinetni ochish';
+
+const CABINET_MINI_APP_URL = (() => {
+  try {
+    const url = new URL(MINI_APP_URL);
+    url.pathname = '/account';
+    url.search = '';
+    url.hash = '';
+    return url.toString();
+  } catch {
+    return '';
+  }
+})();
 
 const normalizePhoneE164 = (raw: string): string => {
   const digits = raw.replace(/\D/g, '');
@@ -287,11 +300,11 @@ Deno.serve(async (req) => {
         text: [
           `Rahmat, ${profileName}! Raqamingiz tasdiqlandi.`,
           '',
-          'Endi ZAVEN doʻkoniga kirib, mahsulotlarni tanlashingiz va buyurtmalaringizni kuzatishingiz mumkin.',
+          'Shaxsiy kabinetingiz tayyor. Quyidagi tugma orqali kabinetga kirishingiz mumkin.',
         ].join('\n'),
         reply_markup: {
           inline_keyboard: [
-            [{ text: OPEN_APP_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
+            [{ text: OPEN_CABINET_BUTTON_TEXT, web_app: { url: CABINET_MINI_APP_URL } }],
           ],
         },
       });
@@ -303,10 +316,10 @@ Deno.serve(async (req) => {
       });
       await safeTelegramApi('sendMessage', {
         chat_id: chatId,
-        text: 'ZAVEN doʻkoniga kirish uchun quyidagi tugmani bosing:',
+        text: 'Shaxsiy kabinetingizni ochish uchun quyidagi tugmani bosing:',
         reply_markup: {
           inline_keyboard: [
-            [{ text: OPEN_APP_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
+            [{ text: OPEN_CABINET_BUTTON_TEXT, web_app: { url: CABINET_MINI_APP_URL } }],
           ],
         },
       });

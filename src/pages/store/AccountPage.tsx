@@ -186,6 +186,44 @@ export const AccountPage: React.FC = () => {
     }
   }, [orders, selectedOrder]);
 
+  useEffect(() => {
+    if (!inTelegramMiniApp || isVerifiedTelegramCustomer || isCustomerAuthRestoring) {
+      return;
+    }
+
+    let requestInFlight = false;
+    let lastAttemptAt = 0;
+    const recheckOnReturn = () => {
+      if (
+        document.visibilityState !== 'visible' ||
+        requestInFlight ||
+        Date.now() - lastAttemptAt < 1500
+      ) {
+        return;
+      }
+
+      requestInFlight = true;
+      lastAttemptAt = Date.now();
+      void retryTelegramMiniAppAuth()
+        .catch(() => undefined)
+        .finally(() => {
+          requestInFlight = false;
+        });
+    };
+
+    window.addEventListener('focus', recheckOnReturn);
+    document.addEventListener('visibilitychange', recheckOnReturn);
+    return () => {
+      window.removeEventListener('focus', recheckOnReturn);
+      document.removeEventListener('visibilitychange', recheckOnReturn);
+    };
+  }, [
+    inTelegramMiniApp,
+    isVerifiedTelegramCustomer,
+    isCustomerAuthRestoring,
+    retryTelegramMiniAppAuth,
+  ]);
+
   if (isCustomerAuthRestoring) {
     return (
       <div className="zaven-page-container flex min-h-56 items-center justify-center py-10">
