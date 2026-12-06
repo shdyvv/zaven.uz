@@ -720,9 +720,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const initialCartOwnerKey = getCartStorageKey(initialFavoriteOwner);
   const initialCartFallback = isSupabaseConfigured
     ? []
-    : savedState?.cart || [{ productId: 'prod-1', quantity: 1 }];
+    : savedState?.cart || [];
   const [cart, setCart] = useState<CartItem[]>(() =>
-    loadCartForKey(initialCartOwnerKey, initialCartFallback)
+    (() => {
+      const loaded = loadCartForKey(initialCartOwnerKey, initialCartFallback);
+      const onlySeededPreviewItem =
+        loaded.length === 1 &&
+        loaded[0].productId === 'prod-1' &&
+        loaded[0].quantity === 1;
+      // Older builds initialized every new cart with this demo row. Drop that
+      // exact seed, including from a guest cart carried into the Supabase build.
+      return onlySeededPreviewItem ? [] : loaded;
+    })()
   );
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadFavoritesForKey(getFavoritesStorageKey(initialFavoriteOwner))
@@ -1171,8 +1180,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const restoreTelegramMiniAppSession = useCallback(async (): Promise<StoreSaveResult> => {
-    if (!isSupabaseConfigured || !supabase || !isTelegramMiniApp()) {
-      return { ok: false, error: 'Telegram Mini App muhiti aniqlanmadi.' };
+    if (!isSupabaseConfigured || !supabase) {
+      const reason = 'Telegram kabineti serverga ulanmagan. Vercel Production’da Supabase URL va public anon key sozlamalarini tekshirish kerak.';
+      setCustomerAuthError(reason);
+      setIsCartHydrating(false);
+      return { ok: false, error: reason };
+    }
+    if (!isTelegramMiniApp()) {
+      const reason = 'Telegram Mini App muhiti aniqlanmadi. Botdagi “Ilovani ochish” tugmasidan kiring.';
+      setCustomerAuthError(reason);
+      setIsCartHydrating(false);
+      return { ok: false, error: reason };
     }
 
     const stored = getStoredTelegramSession();

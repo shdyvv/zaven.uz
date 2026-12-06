@@ -16,6 +16,11 @@ const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
 const OPEN_STORE_BUTTON_TEXT = 'Ilovani ochish';
+const OPEN_STORE_REPLY_KEYBOARD = {
+  keyboard: [[{ text: OPEN_STORE_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }]],
+  resize_keyboard: true,
+  is_persistent: false,
+};
 
 const escapeHtml = (value: string): string =>
   value
@@ -204,11 +209,8 @@ Deno.serve(async (req) => {
         chat_id: chatId,
         parse_mode: 'HTML',
         text: `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`,
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: OPEN_STORE_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
-          ],
-        },
+        // Replace the old contact-sharing reply keyboard with the app button.
+        reply_markup: OPEN_STORE_REPLY_KEYBOARD,
       });
       return new Response('OK');
     }
@@ -318,11 +320,8 @@ Deno.serve(async (req) => {
       chat_id: chatId,
       parse_mode: 'HTML',
       text: `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n✅ Telefon raqamingiz tasdiqlandi.\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`,
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: OPEN_STORE_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
-        ],
-      },
+      // Replacing the contact keyboard removes “Raqamimni ulashish” immediately.
+      reply_markup: OPEN_STORE_REPLY_KEYBOARD,
     });
   }
 
