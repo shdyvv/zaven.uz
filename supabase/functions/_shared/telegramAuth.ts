@@ -12,6 +12,7 @@ export interface VerifiedTelegramUser {
   first_name: string;
   last_name?: string;
   username?: string;
+  photo_url?: string;
 }
 
 export interface VerifiedTelegramSession {
@@ -203,6 +204,10 @@ export const verifyTelegramInitData = async (
       username:
         typeof parsedUser.username === 'string' && parsedUser.username.trim()
           ? parsedUser.username.trim()
+          : undefined,
+      photo_url:
+        typeof parsedUser.photo_url === 'string' && parsedUser.photo_url.length <= 2048
+          ? parsedUser.photo_url
           : undefined,
     },
   };

@@ -553,6 +553,8 @@ function mapRowToCustomer(row: Record<string, unknown>): Customer {
         ? Number(row.telegram_user_id)
         : undefined,
     telegramVerified: Boolean(row.telegram_verified ?? false),
+    telegramPhotoUrl:
+      typeof row.telegram_photo_url === 'string' ? row.telegram_photo_url : undefined,
     telegramUsername: row.telegram_username
       ? String(row.telegram_username)
       : undefined,
@@ -1178,7 +1180,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     if (stored?.token && stored.telegramUserId === currentTelegramUserId) {
       const accountRes = await fetchTelegramMiniAppAccount(stored.token);
       if (accountRes.ok && accountRes.customer) {
-        const mappedCustomer = mapRowToCustomer(accountRes.customer);
+        const mappedCustomer = {
+          ...mapRowToCustomer(accountRes.customer),
+          telegramPhotoUrl: stored.photoUrl || undefined,
+        };
         const mappedOrders = (accountRes.orders || []).map((row) => mapRowToOrder(row));
         telegramSessionTokenRef.current = stored.token;
         if (getCartStorageKey(mappedCustomer) !== cartOwnerKeyRef.current) {
@@ -1211,7 +1216,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       return { ok: false, error: reason };
     }
 
-    const mappedCustomer = mapRowToCustomer(verified.customer);
+    const mappedCustomer = {
+      ...mapRowToCustomer(verified.customer),
+      telegramPhotoUrl: verified.telegramUser?.photoUrl || undefined,
+    };
     const mappedOrders = (verified.orders || []).map((row) => mapRowToOrder(row));
     telegramSessionTokenRef.current = verified.sessionToken;
     if (getCartStorageKey(mappedCustomer) !== cartOwnerKeyRef.current) {

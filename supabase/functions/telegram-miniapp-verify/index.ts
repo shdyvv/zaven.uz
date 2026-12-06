@@ -242,6 +242,7 @@ Deno.serve(async (req) => {
         firstName: verified.user.first_name,
         lastName: verified.user.last_name || null,
         username: telegramUsername,
+        photoUrl: verified.user.photo_url || null,
       },
       phoneShared: Boolean(identityRow?.phone_shared_at),
       hasExplicitAccountLink: Boolean(identityRow?.linked_auth_user_id),

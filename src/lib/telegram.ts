@@ -13,6 +13,7 @@ export interface StoredTelegramSession {
   token: string;
   expiresAt: string;
   telegramUserId: number;
+  photoUrl?: string | null;
 }
 
 export interface VerifiedTelegramMiniAppState {
@@ -25,6 +26,7 @@ export interface VerifiedTelegramMiniAppState {
     firstName: string;
     lastName: string | null;
     username: string | null;
+    photoUrl?: string | null;
   };
   phoneShared?: boolean;
   hasExplicitAccountLink?: boolean;
@@ -68,6 +70,12 @@ export const getTelegramInitDataUserId = (): number | null => {
 };
 
 export const isTelegramMiniApp = (): boolean => Boolean(getTelegramInitData());
+
+export const getPublicTelegramBotUrl = (): string => {
+  const envUrl = (import.meta.env.VITE_TELEGRAM_BOT_URL as string | undefined)?.trim();
+  if (envUrl && /^https:\/\/t\.me\/[A-Za-z0-9_]{3,}/i.test(envUrl)) return envUrl;
+  return '';
+};
 
 export const initTelegramMiniAppUi = (): void => {
   if (typeof window === 'undefined') return;
@@ -160,6 +168,7 @@ export const verifyTelegramMiniAppInitData =
           token: result.sessionToken,
           expiresAt: result.expiresAt,
           telegramUserId: result.telegramUser.id,
+          photoUrl: result.telegramUser.photoUrl || null,
         });
       }
       return result;

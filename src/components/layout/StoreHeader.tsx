@@ -305,7 +305,7 @@ export const StoreHeader: React.FC = () => {
                   <span className="text-xs font-bold text-white truncate max-w-[90px] mt-0.5">
                     {currentCustomer
                       ? currentCustomer.fullName.split(' ')[0]
-                      : t('header.signIn')}
+                      : t('header.account')}
                   </span>
                 </div>
               </Link>

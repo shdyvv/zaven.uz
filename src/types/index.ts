@@ -185,6 +185,7 @@ export interface Customer {
   emailVerified?: boolean;
   telegramUserId?: number;
   telegramVerified?: boolean;
+  telegramPhotoUrl?: string;
   telegramUsername?: string;
   addresses: CustomerAddress[];
   orderCount: number;

@@ -160,9 +160,7 @@ export const CartCheckoutPage: React.FC = () => {
   };
 
   const isCheckoutRoute = location.pathname.startsWith('/checkout');
-  const isCustomerSignedIn = Boolean(
-    currentCustomer?.emailVerified || currentCustomer?.telegramVerified
-  );
+  const isCustomerSignedIn = Boolean(currentCustomer?.telegramVerified);
   const [activeStep, setActiveStep] = useState<CheckoutStep>(
     isCheckoutRoute && isCustomerSignedIn ? parseCheckoutStepFromSearch(location.search) : 'cart'
   );
@@ -2733,7 +2731,7 @@ export const CartCheckoutPage: React.FC = () => {
                 navigate('/account');
               }}
             >
-              Telegram orqali kirish (Kabinet)
+              Kabinetni ochish
             </Button>
           </div>
         }
