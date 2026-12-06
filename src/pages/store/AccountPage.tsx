@@ -45,6 +45,13 @@ import { UZBEKISTAN_REGIONS } from '../../utils/uzbekistanLocations';
 
 type AccountTab = 'orders' | 'addresses';
 
+const getPublicTelegramProfileUrl = (username?: string): string | null => {
+  if (!username) return null;
+  const clean = username.trim().replace(/^@+/, '');
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(clean)) return null;
+  return `https://t.me/${clean}`;
+};
+
 const ORDER_STATUS_META: Record<
   OrderStatus,
   {
@@ -107,7 +114,16 @@ export const AccountPage: React.FC = () => {
 
   const inTelegramMiniApp = isTelegramMiniApp();
   const isVerifiedTelegramCustomer = Boolean(currentCustomer?.telegramVerified);
-  const telegramBotUrl = getPublicTelegramBotUrl();
+  const telegramBotUrl = useMemo(() => {
+    const configured = getPublicTelegramBotUrl();
+    if (configured) return configured;
+    const handle = (storeSettings.supportTelegram || '').trim().replace(/^@+/, '');
+    return handle ? `https://t.me/${handle}` : '';
+  }, [storeSettings.supportTelegram]);
+  const telegramProfileUrl = useMemo(
+    () => getPublicTelegramProfileUrl(currentCustomer?.telegramUsername),
+    [currentCustomer?.telegramUsername]
+  );
 
   const [activeTab, setActiveTab] = useState<AccountTab>('orders');
   const [isRetryingTelegram, setIsRetryingTelegram] = useState(false);
@@ -187,9 +203,12 @@ export const AccountPage: React.FC = () => {
   }, [orders, selectedOrder]);
 
   useEffect(() => {
-    if (!inTelegramMiniApp || isVerifiedTelegramCustomer || isCustomerAuthRestoring) {
+    if (!inTelegramMiniApp || isCustomerAuthRestoring) {
       return;
     }
+    const needsRefresh =
+      !isVerifiedTelegramCustomer || !String(currentCustomer?.phone || '').trim();
+    if (!needsRefresh) return;
 
     let requestInFlight = false;
     let lastAttemptAt = 0;
@@ -221,6 +240,7 @@ export const AccountPage: React.FC = () => {
     inTelegramMiniApp,
     isVerifiedTelegramCustomer,
     isCustomerAuthRestoring,
+    currentCustomer?.phone,
     retryTelegramMiniAppAuth,
   ]);
 
@@ -465,7 +485,7 @@ export const AccountPage: React.FC = () => {
             </div>
             <h1 className="text-xl font-extrabold leading-tight text-white sm:text-2xl">
               {inTelegramMiniApp
-                ? 'Telegram kabineti ochilmadi'
+                ? 'Telegram sessiyasini tasdiqlash'
                 : 'Kabinet Telegram orqali ochiladi'}
             </h1>
             <p className="text-xs leading-relaxed text-emerald-100/90 sm:text-sm">
@@ -595,9 +615,20 @@ export const AccountPage: React.FC = () => {
           )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 truncate">
-                {currentCustomer.fullName}
-              </h1>
+              {telegramProfileUrl ? (
+                <a
+                  href={telegramProfileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 truncate hover:text-brand-green dark:hover:text-[#E5C992] hover:underline"
+                >
+                  {currentCustomer.fullName}
+                </a>
+              ) : (
+                <h1 className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 truncate">
+                  {currentCustomer.fullName}
+                </h1>
+              )}
               <Badge variant="success" size="sm">
                 <CheckCircle2 className="w-3 h-3 mr-1" />
                 Telegram orqali tasdiqlangan
@@ -605,12 +636,23 @@ export const AccountPage: React.FC = () => {
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300 mt-0.5">
               {currentCustomer.phone && <span>{currentCustomer.phone}</span>}
-              {currentCustomer.telegramUsername && (
-                <span className="text-brand-green font-semibold">
-                  {currentCustomer.phone ? '• ' : ''}
-                  {currentCustomer.telegramUsername}
-                </span>
-              )}
+              {currentCustomer.telegramUsername &&
+                (telegramProfileUrl ? (
+                  <a
+                    href={telegramProfileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-brand-green dark:text-[#E5C992] font-semibold hover:underline"
+                  >
+                    {currentCustomer.phone ? '• ' : ''}
+                    {currentCustomer.telegramUsername}
+                  </a>
+                ) : (
+                  <span className="text-brand-green font-semibold">
+                    {currentCustomer.phone ? '• ' : ''}
+                    {currentCustomer.telegramUsername}
+                  </span>
+                ))}
             </div>
             {profileSaved && (
               <p

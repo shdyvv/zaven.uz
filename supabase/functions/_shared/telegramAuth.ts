@@ -1,4 +1,6 @@
-const MAX_AUTH_AGE_SECONDS = 300;
+// Mini App initData is created when the app opens. A longer window lets an
+// already-open app recover after the user shares their phone in the bot.
+const MAX_AUTH_AGE_SECONDS = 3600;
 const MAX_FUTURE_SKEW_SECONDS = 60;
 const MAX_INIT_DATA_LENGTH = 16_384;
 const SESSION_TTL_SECONDS = 2 * 60 * 60; // 2 hours

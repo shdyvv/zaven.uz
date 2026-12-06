@@ -15,20 +15,18 @@ const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
-const OPEN_APP_BUTTON_TEXT = 'Ilovani ochish';
-const OPEN_CABINET_BUTTON_TEXT = 'Kabinetni ochish';
+const OPEN_STORE_BUTTON_TEXT = 'Ilovani ochish';
 
-const CABINET_MINI_APP_URL = (() => {
-  try {
-    const url = new URL(MINI_APP_URL);
-    url.pathname = '/account';
-    url.search = '';
-    url.hash = '';
-    return url.toString();
-  } catch {
-    return '';
-  }
-})();
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const buildClickableTelegramMention = (userId: number, displayName: string): string =>
+  `<a href="tg://user?id=${userId}">${escapeHtml(displayName)}</a>`;
 
 const normalizePhoneE164 = (raw: string): string => {
   const digits = raw.replace(/\D/g, '');
@@ -122,7 +120,7 @@ Deno.serve(async (req) => {
     const menuOk = await safeTelegramApi('setChatMenuButton', {
       menu_button: {
         type: 'web_app',
-        text: OPEN_APP_BUTTON_TEXT,
+        text: OPEN_STORE_BUTTON_TEXT,
         web_app: { url: MINI_APP_URL },
       },
     });
@@ -148,6 +146,7 @@ Deno.serve(async (req) => {
       ? message.from.last_name.trim()
       : null;
   const profileName = [firstName, lastName].filter(Boolean).join(' ').trim();
+  const clickableProfileName = buildClickableTelegramMention(fromId, profileName);
   const username =
     typeof message.from.username === 'string' && message.from.username.trim()
       ? `@${message.from.username.trim()}`
@@ -180,22 +179,48 @@ Deno.serve(async (req) => {
       chat_id: chatId,
       menu_button: {
         type: 'web_app',
-        text: OPEN_APP_BUTTON_TEXT,
+        text: OPEN_STORE_BUTTON_TEXT,
         web_app: { url: MINI_APP_URL },
       },
     });
+
+    const { data: savedIdentity, error: identityLookupError } = await supabaseAdmin
+      .from('telegram_bot_identities')
+      .select('phone_shared_at')
+      .eq('telegram_user_id', fromId)
+      .maybeSingle();
+
+    if (identityLookupError) {
+      console.error('Telegram identity lookup error:', identityLookupError.code || identityLookupError.message);
+      await safeTelegramApi('sendMessage', {
+        chat_id: chatId,
+        text: 'Hozir telefon raqamingiz holatini tekshira olmadim. Iltimos, birozdan so‘ng /start ni qayta bosing.',
+      });
+      return new Response('OK');
+    }
+
+    if (savedIdentity?.phone_shared_at) {
+      await safeTelegramApi('sendMessage', {
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text: `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`,
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: OPEN_STORE_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
+          ],
+        },
+      });
+      return new Response('OK');
+    }
 
     await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
 
     await safeTelegramApi('sendMessage', {
       chat_id: chatId,
-      text: [
-        'Assalomu alaykum! ZAVEN onlayn doʻkoniga xush kelibsiz.',
-        '',
-        'Shaxsiy kabinet va buyurtmalaringizni bogʻlash uchun quyidagi tugma orqali telefon raqamingizni ulashing.',
-      ].join('\n'),
+      parse_mode: 'HTML',
+      text: `✨ Assalomu alaykum, ${clickableProfileName}!\n\n📱 Xaridni boshlash uchun quyidagi tugma orqali telefon raqamingizni ulashing.`,
       reply_markup: {
-        keyboard: [[{ text: CONTACT_BUTTON_TEXT, request_contact: true }]],
+        keyboard: [[{ text: `📱 ${CONTACT_BUTTON_TEXT}`, request_contact: true }]],
         resize_keyboard: true,
         one_time_keyboard: true,
       },
@@ -283,47 +308,22 @@ Deno.serve(async (req) => {
       chat_id: chatId,
       menu_button: {
         type: 'web_app',
-        text: OPEN_APP_BUTTON_TEXT,
+        text: OPEN_STORE_BUTTON_TEXT,
         web_app: { url: MINI_APP_URL },
       },
     });
 
-    const sentSuccessSticker = await sendOptionalSticker(
-      chatId,
-      SUCCESS_STICKER_ID,
-      { remove_keyboard: true }
-    );
-
-    if (sentSuccessSticker) {
-      await safeTelegramApi('sendMessage', {
-        chat_id: chatId,
-        text: [
-          `Rahmat, ${profileName}! Raqamingiz tasdiqlandi.`,
-          '',
-          'Shaxsiy kabinetingiz tayyor. Quyidagi tugma orqali kabinetga kirishingiz mumkin.',
-        ].join('\n'),
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: OPEN_CABINET_BUTTON_TEXT, web_app: { url: CABINET_MINI_APP_URL } }],
-          ],
-        },
-      });
-    } else {
-      await safeTelegramApi('sendMessage', {
-        chat_id: chatId,
-        text: `Rahmat, ${profileName}! Raqamingiz tasdiqlandi.`,
-        reply_markup: { remove_keyboard: true },
-      });
-      await safeTelegramApi('sendMessage', {
-        chat_id: chatId,
-        text: 'Shaxsiy kabinetingizni ochish uchun quyidagi tugmani bosing:',
-        reply_markup: {
-          inline_keyboard: [
-            [{ text: OPEN_CABINET_BUTTON_TEXT, web_app: { url: CABINET_MINI_APP_URL } }],
-          ],
-        },
-      });
-    }
+    await sendOptionalSticker(chatId, SUCCESS_STICKER_ID, { remove_keyboard: true });
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n✅ Telefon raqamingiz tasdiqlandi.\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: OPEN_STORE_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }],
+        ],
+      },
+    });
   }
 
   return new Response('OK');
