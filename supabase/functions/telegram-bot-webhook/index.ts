@@ -16,11 +16,7 @@ const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || 
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
 const OPEN_STORE_BUTTON_TEXT = 'Ilovani ochish';
-const OPEN_STORE_REPLY_KEYBOARD = {
-  keyboard: [[{ text: OPEN_STORE_BUTTON_TEXT, web_app: { url: MINI_APP_URL } }]],
-  resize_keyboard: true,
-  is_persistent: false,
-};
+const OPEN_STORE_INLINE_BUTTON_TEXT = 'Do‘konni ochish';
 
 const escapeHtml = (value: string): string =>
   value
@@ -61,6 +57,33 @@ const safeTelegramApi = async (
   } catch (error) {
     console.error(`Telegram API ${method} warning:`, error instanceof Error ? error.message : 'unknown');
     return false;
+  }
+};
+
+const sendStoreWelcomeMessage = async (chatId: number, text: string): Promise<void> => {
+  try {
+    const sent = await telegramApi('sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text,
+      // Remove the contact-sharing keyboard before attaching the inline Mini App button.
+      reply_markup: { remove_keyboard: true },
+    });
+    const messageId = sent?.result?.message_id;
+    if (!messageId) throw new Error('Telegram did not return a message id');
+
+    await telegramApi('editMessageReplyMarkup', {
+      chat_id: chatId,
+      message_id: messageId,
+      reply_markup: {
+        inline_keyboard: [[{
+          text: OPEN_STORE_INLINE_BUTTON_TEXT,
+          web_app: { url: MINI_APP_URL },
+        }]],
+      },
+    });
+  } catch (error) {
+    console.error('Telegram store welcome button warning:', error instanceof Error ? error.message : 'unknown');
   }
 };
 
@@ -205,13 +228,10 @@ Deno.serve(async (req) => {
     }
 
     if (savedIdentity?.phone_shared_at) {
-      await safeTelegramApi('sendMessage', {
-        chat_id: chatId,
-        parse_mode: 'HTML',
-        text: `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`,
-        // Replace the old contact-sharing reply keyboard with the app button.
-        reply_markup: OPEN_STORE_REPLY_KEYBOARD,
-      });
+      await sendStoreWelcomeMessage(
+        chatId,
+        `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`
+      );
       return new Response('OK');
     }
 
@@ -316,13 +336,10 @@ Deno.serve(async (req) => {
     });
 
     await sendOptionalSticker(chatId, SUCCESS_STICKER_ID, { remove_keyboard: true });
-    await safeTelegramApi('sendMessage', {
-      chat_id: chatId,
-      parse_mode: 'HTML',
-      text: `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n✅ Telefon raqamingiz tasdiqlandi.\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`,
-      // Replacing the contact keyboard removes “Raqamimni ulashish” immediately.
-      reply_markup: OPEN_STORE_REPLY_KEYBOARD,
-    });
+    await sendStoreWelcomeMessage(
+      chatId,
+      `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n✅ Telefon raqamingiz tasdiqlandi.\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`
+    );
   }
 
   return new Response('OK');
