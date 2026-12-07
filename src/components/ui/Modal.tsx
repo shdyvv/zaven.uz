@@ -104,7 +104,7 @@ export const Modal: React.FC<ModalProps> = ({
 
       {/* Dialog Box — Constrained to visible screen space with safe-area padding */}
       <div
-        className={`zaven-modal-dialog relative flex w-full min-w-0 ${maxWidthClass} max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
+        className={`zaven-modal-dialog relative flex w-full min-w-0 min-h-0 ${maxWidthClass} max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
         style={
           visualViewportBounds
             ? {
@@ -138,7 +138,7 @@ export const Modal: React.FC<ModalProps> = ({
 
         {/* Sticky Action Footer Inside Modal Frame */}
         {footer && (
-          <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-t border-gray-200 dark:border-[#28453B] flex items-center justify-end gap-2.5 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="relative z-20 px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-t border-gray-200 dark:border-[#28453B] flex items-center justify-end gap-2.5 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {footer}
           </div>
         )}
