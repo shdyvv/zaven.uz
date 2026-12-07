@@ -2293,7 +2293,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         const updatedCustomer: Customer = {
           ...existing,
           email: orderData.customerEmail || existing.email,
-          telegramUsername: normalizedTelegram || existing.telegramUsername,
           orderCount: existing.orderCount + 1,
           totalSpent: existing.totalSpent + orderData.totalAmount,
           lastOrderDate: now,

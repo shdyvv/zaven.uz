@@ -207,9 +207,6 @@ async function syncTelegramCustomerOrderTotals(
   const { data: updatedCustomer, error: totalsError } = await adminClient
     .from('customers')
     .update({
-      full_name: order.customerName,
-      phone: order.customerPhone,
-      ...(order.customerTelegram ? { telegram_username: order.customerTelegram } : {}),
       order_count: countableOrders.length,
       total_spent: countableOrders.reduce(
         (total, item) => total + Number(item.total_amount || 0),

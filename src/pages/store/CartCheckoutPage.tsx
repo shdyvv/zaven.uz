@@ -183,10 +183,10 @@ export const CartCheckoutPage: React.FC = () => {
   );
 
   const [customerName, setCustomerName] = useState<string>(
-    currentCustomer?.fullName || ''
+    currentCustomer?.telegramVerified ? '' : currentCustomer?.fullName || ''
   );
   const [customerPhone, setCustomerPhone] = useState<string>(
-    currentCustomer?.phone || '+998 '
+    currentCustomer?.telegramVerified ? '+998 ' : currentCustomer?.phone || '+998 '
   );
   const [customerEmail, setCustomerEmail] = useState<string>(
     currentCustomer?.emailVerified && currentCustomer?.email
@@ -197,9 +197,10 @@ export const CartCheckoutPage: React.FC = () => {
     currentCustomer?.telegramUsername || ''
   );
 
-  const initialSavedAddress =
-    currentCustomer?.addresses.find((address) => address.isDefault) ||
-    currentCustomer?.addresses[0];
+  const initialSavedAddress = currentCustomer?.telegramVerified
+    ? undefined
+    : currentCustomer?.addresses.find((address) => address.isDefault) ||
+      currentCustomer?.addresses[0];
   const initialSavedRegion = getSavedAddressRegion(initialSavedAddress);
   const [selectedUzRegionId, setSelectedUzRegionId] = useState<string>(
     initialSavedRegion?.id || UZBEKISTAN_REGIONS[0].id
@@ -445,10 +446,12 @@ export const CartCheckoutPage: React.FC = () => {
 
   useEffect(() => {
     if (currentCustomer) {
-      setCustomerName((prev) => prev || currentCustomer.fullName);
-      setCustomerPhone((prev) =>
-        prev === '+998 ' || !prev ? currentCustomer.phone : prev
-      );
+      if (!currentCustomer.telegramVerified) {
+        setCustomerName((prev) => prev || currentCustomer.fullName);
+        setCustomerPhone((prev) =>
+          prev === '+998 ' || !prev ? currentCustomer.phone : prev
+        );
+      }
       if (currentCustomer.emailVerified && currentCustomer.email) {
         setCustomerEmail((prev) => prev || currentCustomer.email || '');
       }
@@ -464,6 +467,12 @@ export const CartCheckoutPage: React.FC = () => {
         currentCustomer.addresses.find((a) => a.isDefault) ||
         currentCustomer.addresses[0];
       if (!defaultAddr) return;
+
+      // Telegram identity details are read-only; each order starts with fresh recipient/address fields.
+      if (currentCustomer.telegramVerified && !hasSavedCheckoutDraftRef.current) {
+        hasInitializedSavedAddressRef.current = true;
+        return;
+      }
 
       const currentSelectedId = selectedSavedAddressIdRef.current;
       const selectedAddressStillExists = currentCustomer.addresses.some(

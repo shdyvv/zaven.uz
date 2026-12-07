@@ -272,6 +272,11 @@ export const AccountPage: React.FC = () => {
     e.preventDefault();
     setProfileError('');
 
+    if (isVerifiedTelegramCustomer) {
+      setProfileError('Telegram profil maʼlumotlarini kabinetdan tahrirlab bo‘lmaydi.');
+      return;
+    }
+
     if (profileName.trim().length < 2) {
       setProfileError(t('cart.fullName'));
       return;
@@ -665,28 +670,30 @@ export const AccountPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            aria-label={t('account.editProfile')}
-            title={t('account.editProfile')}
-            onClick={() => {
-              setProfileName(currentCustomer.fullName);
-              setProfilePhone(currentCustomer.phone || '+998 ');
-              setProfileTelegram(currentCustomer.telegramUsername || '');
-              setIsProfileEditorOpen(true);
-              setProfileError('');
-              setProfileSaved(false);
-            }}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 px-3 text-sm font-bold text-gray-700 hover:border-brand-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold dark:border-[#2F5246] dark:text-gray-200"
-          >
-            <Edit3 className="h-4 w-4" />
-            <span>{t('account.editProfile')}</span>
-          </button>
-        </div>
+        {!isVerifiedTelegramCustomer && (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              aria-label={t('account.editProfile')}
+              title={t('account.editProfile')}
+              onClick={() => {
+                setProfileName(currentCustomer.fullName);
+                setProfilePhone(currentCustomer.phone || '+998 ');
+                setProfileTelegram(currentCustomer.telegramUsername || '');
+                setIsProfileEditorOpen(true);
+                setProfileError('');
+                setProfileSaved(false);
+              }}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 px-3 text-sm font-bold text-gray-700 hover:border-brand-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold dark:border-[#2F5246] dark:text-gray-200"
+            >
+              <Edit3 className="h-4 w-4" />
+              <span>{t('account.editProfile')}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {isProfileEditorOpen && (
+      {!isVerifiedTelegramCustomer && isProfileEditorOpen && (
         <section className="mt-4 bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-5 sm:p-6 shadow-card">
           <form onSubmit={handleSaveProfile} className="max-w-lg space-y-4">
             {profileError && (

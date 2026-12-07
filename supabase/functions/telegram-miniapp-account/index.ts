@@ -1,9 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.46.1';
 import {
   CUSTOMER_ORDER_SELECT_COLUMNS,
-  formatUzbekPhoneFromE164,
   getTelegramCorsHeaders,
-  normalizeUzbekPhoneE164,
   verifyTelegramSessionToken,
 } from '../_shared/telegramAuth.ts';
 
@@ -168,47 +166,16 @@ Deno.serve(async (req) => {
 
     const patch: Record<string, unknown> = {};
 
-    if (updates.fullName !== undefined) {
-      const fullName =
-        typeof updates.fullName === 'string' ? updates.fullName.trim() : '';
-      if (fullName.length < 2 || fullName.length > 120) {
-        return jsonResponse(
-          { ok: false, error: 'Ism kamida 2 ta belgidan iborat bo‘lishi kerak.' },
-          400,
-          corsHeaders
-        );
-      }
-      patch.full_name = fullName;
-    }
-
-    if (updates.phone !== undefined) {
-      const phone =
-        typeof updates.phone === 'string' ? updates.phone.trim() : '';
-      const normalizedPhone = normalizeUzbekPhoneE164(phone);
-      if (!normalizedPhone) {
-        return jsonResponse(
-          { ok: false, error: 'Faqat O‘zbekiston (+998) telefon raqami qabul qilinadi.' },
-          400,
-          corsHeaders
-        );
-      }
-      patch.phone = formatUzbekPhoneFromE164(normalizedPhone);
-    }
-
-    if (updates.telegramUsername !== undefined) {
-      if (updates.telegramUsername === null || updates.telegramUsername === '') {
-        patch.telegram_username = null;
-      } else if (typeof updates.telegramUsername === 'string') {
-        const clean = updates.telegramUsername.trim().replace(/^@+/, '');
-        if (!/^[A-Za-z0-9_]{5,32}$/.test(clean)) {
-          return jsonResponse(
-            { ok: false, error: 'Telegram username formati noto‘g‘ri.' },
-            400,
-            corsHeaders
-          );
-        }
-        patch.telegram_username = `@${clean}`;
-      }
+    if (
+      updates.fullName !== undefined ||
+      updates.phone !== undefined ||
+      updates.telegramUsername !== undefined
+    ) {
+      return jsonResponse(
+        { ok: false, error: 'Telegram profil maʼlumotlarini kabinetdan tahrirlab bo‘lmaydi.' },
+        403,
+        corsHeaders
+      );
     }
 
     if (updates.addresses !== undefined) {
