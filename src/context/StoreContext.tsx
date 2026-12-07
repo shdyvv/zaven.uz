@@ -2755,11 +2755,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             details?: string;
             hint?: string;
           };
+          const categoryReferenceError = raw.code === '23503'
+            && raw.message.includes('products_category_id_fkey');
           const diagnostics = [raw.message, raw.details, raw.hint, raw.code]
             .filter((part): part is string => Boolean(part))
             .join(' · ')
             .slice(0, 500);
-          const reason = `${friendlyReason} Sabab: ${diagnostics}`;
+          const reason = categoryReferenceError
+            ? 'Tanlangan toifa bazada topilmadi. Supabase katalog migrationini qoʻllab, sahifani yangilang.'
+            : `${friendlyReason} Sabab: ${diagnostics}`;
           addToast({ type: 'error', title: 'Mahsulot saqlanmadi', description: reason });
           return { ok: false, error: reason };
         }
