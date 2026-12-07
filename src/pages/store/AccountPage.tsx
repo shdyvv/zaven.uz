@@ -904,7 +904,7 @@ export const AccountPage: React.FC = () => {
           )}
 
           {activeTab === 'addresses' && (
-            <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-5 sm:p-6 shadow-card space-y-6">
+            <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-5 shadow-card space-y-4">
               {addressActionError && (
                 <p
                   role="alert"
@@ -913,14 +913,15 @@ export const AccountPage: React.FC = () => {
                   {addressActionError}
                 </p>
               )}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-extrabold text-gray-900">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
                   {t('account.savedAddresses')}
                 </h2>
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
+                  className="shrink-0"
                   leftIcon={<Plus className="w-4 h-4" />}
                   onClick={() => handleOpenAddressModal()}
                 >
@@ -933,11 +934,11 @@ export const AccountPage: React.FC = () => {
                   Hozircha saqlangan manzil yo‘q. Yetkazib berish manzilini qo‘shing.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {currentCustomer.addresses.map((addr) => (
                     <div
                       key={addr.id}
-                      className="min-w-0 p-4 rounded-xl border border-gray-200 flex flex-col justify-between gap-3 dark:border-[#28453B]"
+                      className="min-w-0 rounded-xl border border-gray-200 bg-gray-50/70 p-3 sm:p-3.5 flex flex-col gap-2.5 transition-colors hover:border-emerald-300 dark:border-[#28453B] dark:bg-[#102019] dark:hover:border-[#3C6A56]"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
@@ -950,18 +951,18 @@ export const AccountPage: React.FC = () => {
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 break-words text-xs text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]">
+                        <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]">
                           {addr.region}
                           {addr.district ? ` · ${addr.district}` : ''},{' '}
                           {addr.addressLine}
                         </p>
                       </div>
-                      <div className="flex items-center justify-end gap-3 text-xs">
+                      <div className="flex items-center justify-end gap-1 border-t border-gray-200/80 pt-1.5 text-xs dark:border-[#28453B]">
                         <button
                           type="button"
                           onClick={() => handleOpenAddressModal(addr)}
                           aria-label={`${addr.title} manzilini tahrirlash`}
-                          className="inline-flex min-h-10 items-center gap-1 font-semibold text-brand-green"
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 font-semibold text-brand-green transition-colors hover:bg-emerald-50 dark:hover:bg-[#1A332A]"
                         >
                           <Edit3 className="w-4 h-4" /> Tahrirlash
                         </button>
@@ -970,7 +971,7 @@ export const AccountPage: React.FC = () => {
                           onClick={() => handleDeleteAddress(addr.id)}
                           disabled={Boolean(deletingAddressId)}
                           aria-label={`${addr.title} manzilini o‘chirish`}
-                          className="inline-flex min-h-10 items-center gap-1 font-semibold text-red-600 disabled:opacity-50"
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
                         >
                           <Trash2 className="w-4 h-4" />{' '}
                           {deletingAddressId === addr.id
