@@ -104,13 +104,13 @@ export const Modal: React.FC<ModalProps> = ({
 
       {/* Dialog Box — Constrained to visible screen space with safe-area padding */}
       <div
-        className={`zaven-modal-dialog relative flex w-full min-w-0 ${maxWidthClass} flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
+        className={`zaven-modal-dialog relative flex w-full min-w-0 ${maxWidthClass} max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
         style={
           visualViewportBounds
             ? {
-              maxHeight: `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`,
+                maxHeight: `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`,
               }
-            : undefined
+            : { maxHeight: 'calc(100vh - 2rem)' }
         }
       >
         {/* Sticky Header */}

@@ -45,6 +45,28 @@ interface OwnerAuthContextType {
 }
 
 const DEV_SESSION_STORAGE_KEY = 'zaven_dev_owner_session_v1';
+const OWNER_AUTH_REQUEST_TIMEOUT_MS = 10_000;
+
+const withTimeout = <T,>(
+  request: PromiseLike<T>,
+  timeoutMs = OWNER_AUTH_REQUEST_TIMEOUT_MS
+): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timeoutId = window.setTimeout(() => {
+      reject(new Error('Owner huquqini tekshirish vaqti tugadi.'));
+    }, timeoutMs);
+
+    Promise.resolve(request).then(
+      (value) => {
+        window.clearTimeout(timeoutId);
+        resolve(value);
+      },
+      (error: unknown) => {
+        window.clearTimeout(timeoutId);
+        reject(error);
+      }
+    );
+  });
 
 const OwnerAuthContext = createContext<OwnerAuthContextType | undefined>(
   undefined
@@ -79,7 +101,9 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     // owner-email setting as proof of database authorization. This also keeps
     // a stale frontend setting from blocking the database-authorized owner.
     try {
-      const { data, error } = await supabase.rpc('is_store_owner');
+      const { data, error } = await withTimeout(
+        supabase.rpc('is_store_owner')
+      );
       if (error) {
         const detail = error.code
           ? `Supabase xato kodi: ${error.code}`
@@ -90,7 +114,12 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         ? { allowed: true }
         : { allowed: false, reason: 'not_allowlisted' };
     } catch (error) {
-      const detail = error instanceof Error ? error.name : undefined;
+      const detail =
+        error instanceof Error
+          ? error.message === 'Owner huquqini tekshirish vaqti tugadi.'
+            ? 'Supabase tekshiruvi 10 soniyada javob bermadi'
+            : error.name
+          : undefined;
       return { allowed: false, reason: 'check_failed', detail };
     }
   };
@@ -123,7 +152,7 @@ export const OwnerAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         try {
           const {
             data: { session },
-          } = await supabase.auth.getSession();
+          } = await withTimeout(supabase.auth.getSession());
 
           if (session?.user?.email) {
             await verifySession(session.user);
