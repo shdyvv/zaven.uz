@@ -10,6 +10,7 @@ export interface ModalProps {
   children: React.ReactNode;
   footer?: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+  fillViewport?: boolean;
 }
 
 /**
@@ -24,6 +25,7 @@ export const Modal: React.FC<ModalProps> = ({
   children,
   footer,
   maxWidth = 'lg',
+  fillViewport = false,
 }) => {
   const { t } = useThemeLanguage();
   const [visualViewportBounds, setVisualViewportBounds] = React.useState<{
@@ -105,13 +107,15 @@ export const Modal: React.FC<ModalProps> = ({
       {/* Dialog Box — Constrained to visible screen space with safe-area padding */}
       <div
         className={`zaven-modal-dialog relative flex w-full min-w-0 min-h-0 ${maxWidthClass} max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
-        style={
-          visualViewportBounds
-            ? {
-                maxHeight: `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`,
-              }
-            : { maxHeight: 'calc(100vh - 2rem)' }
-        }
+        style={(() => {
+          const viewportHeight = visualViewportBounds
+            ? `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`
+            : 'calc(100dvh - 2rem)';
+          return {
+            maxHeight: viewportHeight,
+            ...(fillViewport ? { height: viewportHeight } : {}),
+          };
+        })()}
       >
         {/* Sticky Header */}
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-b border-gray-200 dark:border-[#28453B] flex items-center justify-between gap-3 shrink-0">

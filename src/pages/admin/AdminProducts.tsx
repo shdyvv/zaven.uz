@@ -57,7 +57,8 @@ const ICON_OPTIONS = [
   { value: 'Compass', label: 'Avto va Sayohat (Compass)' },
 ];
 
-const PRODUCT_DRAFT_STORAGE_KEY = 'zaven-admin-new-product-draft-v1';
+const PRODUCT_DRAFT_STORAGE_KEY = 'zaven-admin-new-product-draft-v2';
+const LEGACY_PRODUCT_DRAFT_STORAGE_KEY = 'zaven-admin-new-product-draft-v1';
 const PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS = 30_000;
 
 // A three-digit random SKU quickly collides as products are added; that
@@ -139,7 +140,8 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   // Keep an in-progress new product when the admin page is refreshed or revisited.
   useEffect(() => {
     try {
-      const rawDraft = sessionStorage.getItem(PRODUCT_DRAFT_STORAGE_KEY);
+      const rawDraft = localStorage.getItem(PRODUCT_DRAFT_STORAGE_KEY)
+        || sessionStorage.getItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
       if (!rawDraft) return;
       const draft = JSON.parse(rawDraft) as {
         savedAt?: number;
@@ -160,10 +162,14 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
         isPopular?: boolean;
         isRecommended?: boolean;
       };
-      if (!draft.savedAt || Date.now() - draft.savedAt > 12 * 60 * 60 * 1000) {
-        sessionStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+      if (!draft.savedAt || Date.now() - draft.savedAt > 30 * 24 * 60 * 60 * 1000) {
+        localStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+        sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
         return;
       }
+
+      localStorage.setItem(PRODUCT_DRAFT_STORAGE_KEY, rawDraft);
+      sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
 
       setIsNewProductMode(true);
       setEditingProductId(`prod-${Date.now()}`);
@@ -186,7 +192,10 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       setProductDraftRestored(true);
       setIsProductModalOpen(true);
     } catch {
-      sessionStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+      try {
+        localStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+        sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+      } catch { /* ignore unavailable storage */ }
     }
   // Restore once per mounted admin page.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -195,7 +204,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   useEffect(() => {
     if (!isProductModalOpen || !isNewProductMode) return;
     try {
-      sessionStorage.setItem(PRODUCT_DRAFT_STORAGE_KEY, JSON.stringify({
+      localStorage.setItem(PRODUCT_DRAFT_STORAGE_KEY, JSON.stringify({
         savedAt: Date.now(),
         name: prodName,
         sku: prodSku,
@@ -281,6 +290,17 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   const handleOpenProductModal = (product?: Product) => {
     setProductFormError('');
     setProductDraftRestored(false);
+    if (!product) {
+      try {
+        const rawDraft = localStorage.getItem(PRODUCT_DRAFT_STORAGE_KEY);
+        const draft = rawDraft ? JSON.parse(rawDraft) as { savedAt?: number } : null;
+        if (draft?.savedAt && Date.now() - draft.savedAt <= 30 * 24 * 60 * 60 * 1000) {
+          setIsNewProductMode(true);
+          setIsProductModalOpen(true);
+          return;
+        }
+      } catch { /* start a fresh form if local storage is unavailable */ }
+    }
     if (product) {
       setIsNewProductMode(false);
       setEditingProductId(product.id);
@@ -479,7 +499,10 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       const result = await saveProduct(nextProduct, isNewProductMode);
       if (result.ok) {
         if (isNewProductMode) {
-          try { sessionStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY); } catch { /* ignore unavailable storage */ }
+          try {
+            localStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+            sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+          } catch { /* ignore unavailable storage */ }
         }
         setIsProductModalOpen(false);
       }
@@ -1143,6 +1166,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
             : 'Mahsulotni tahrirlash'
         }
         maxWidth="2xl"
+        fillViewport
         footer={
           <div className="w-full grid grid-cols-2 gap-3">
             <Button
