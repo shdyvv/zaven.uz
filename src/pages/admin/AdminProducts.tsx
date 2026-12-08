@@ -60,6 +60,11 @@ const ICON_OPTIONS = [
 const PRODUCT_DRAFT_STORAGE_KEY = 'zaven-admin-new-product-draft-v1';
 const PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS = 30_000;
 
+// A three-digit random SKU quickly collides as products are added; that
+// becomes a Postgres 409 because products.sku is unique.
+const generateProductSku = () =>
+  `ZVN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
 const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
   let timer = 0;
   return Promise.race([
@@ -163,7 +168,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       setIsNewProductMode(true);
       setEditingProductId(`prod-${Date.now()}`);
       setProdName(draft.name || '');
-      setProdSku(draft.sku || `ZVN-${Math.floor(100 + Math.random() * 900)}`);
+      setProdSku(draft.sku || generateProductSku());
       setProdCategoryId(draft.categoryId || categories[0]?.id || 'cat-home');
       setProdPrice(draft.price ?? 0);
       setProdSalePrice(draft.salePrice ?? null);
@@ -299,7 +304,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       setIsNewProductMode(true);
       setEditingProductId(`prod-${Date.now()}`);
       setProdName('');
-      setProdSku(`ZVN-${Math.floor(100 + Math.random() * 900)}`);
+      setProdSku(generateProductSku());
       setProdCategoryId(categories[0]?.id || 'cat-home');
       setProdPrice(0);
       setProdSalePrice(null);

@@ -2757,12 +2757,17 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           };
           const categoryReferenceError = raw.code === '23503'
             && raw.message.includes('products_category_id_fkey');
+          const duplicateSkuError = raw.code === '23505'
+            && (raw.message.toLowerCase().includes('sku')
+              || raw.details?.toLowerCase().includes('sku'));
           const diagnostics = [raw.message, raw.details, raw.hint, raw.code]
             .filter((part): part is string => Boolean(part))
             .join(' · ')
             .slice(0, 500);
           const reason = categoryReferenceError
             ? 'Tanlangan toifa bazada topilmadi. Supabase katalog migrationini qoʻllab, sahifani yangilang.'
+            : duplicateSkuError
+            ? 'Bu SKU kodi boshqa mahsulotda ishlatilgan. Yangi, takrorlanmagan SKU kiriting.'
             : `${friendlyReason} Sabab: ${diagnostics}`;
           addToast({ type: 'error', title: 'Mahsulot saqlanmadi', description: reason });
           return { ok: false, error: reason };
