@@ -14,6 +14,12 @@ const WELCOME_STICKER_ID = (Deno.env.get('TELEGRAM_WELCOME_STICKER_ID') || '').t
 const SUCCESS_STICKER_ID = (Deno.env.get('TELEGRAM_SUCCESS_STICKER_ID') || '').trim();
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').trim();
 const SUPABASE_SERVICE_ROLE_KEY = (Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
+const BOT_ADMIN_IDS = new Set(
+  (Deno.env.get('TELEGRAM_BOT_ADMIN_IDS') || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => /^\d+$/.test(value))
+);
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
 const OPEN_STORE_BUTTON_TEXT = 'Ilovani ochish';
@@ -53,6 +59,366 @@ const safeTelegramApi = async (
   } catch (error) {
     console.error(`Telegram API ${method} warning:`, error instanceof Error ? error.message : 'unknown');
     return false;
+  }
+};
+
+type AdminChannel = { id: string; channel_id: string; title: string; join_url: string; is_enabled: boolean };
+
+const isBotAdmin = (userId: number): boolean => BOT_ADMIN_IDS.has(String(userId));
+
+const sendAdminMenu = async (chatId: number, messageId?: number): Promise<void> => {
+  const payload = {
+    chat_id: chatId,
+    text: '🛠 <b>ZAVEN bot boshqaruvi</b>\nKerakli bo‘limni tanlang:',
+    parse_mode: 'HTML',
+    reply_markup: {
+      inline_keyboard: [
+        [{ text: '📊 Statistika', callback_data: 'adm:stats' }, { text: '🛍 Buyurtmalar', callback_data: 'adm:orders' }],
+        [{ text: '👥 Foydalanuvchilar', callback_data: 'adm:users' }],
+        [{ text: '📢 Majburiy obuna kanallari', callback_data: 'adm:channels' }],
+      ],
+    },
+  };
+  if (messageId) {
+    const edited = await safeTelegramApi('editMessageText', { ...payload, message_id: messageId });
+    if (edited) return;
+  }
+  await safeTelegramApi('sendMessage', payload);
+};
+
+const answerCallback = async (callbackId: string, text?: string, showAlert = false): Promise<void> => {
+  await safeTelegramApi('answerCallbackQuery', {
+    callback_query_id: callbackId,
+    ...(text ? { text, show_alert: showAlert } : {}),
+  });
+};
+
+const countRows = async (supabaseAdmin: ReturnType<typeof createClient>, table: string, since?: string) => {
+  let query = supabaseAdmin.from(table).select('*', { count: 'exact', head: true });
+  if (since) query = query.gte('created_at', since);
+  const { count, error } = await query;
+  if (error) throw error;
+  return count || 0;
+};
+
+const getChannelMembership = async (chatId: number, channelId: string): Promise<boolean> => {
+  try {
+    const result = await telegramApi('getChatMember', { chat_id: channelId, user_id: chatId });
+    const member = result.result;
+    return ['creator', 'administrator', 'member'].includes(member?.status) ||
+      (member?.status === 'restricted' && member?.is_member === true);
+  } catch {
+    return false;
+  }
+};
+
+const loadEnabledChannels = async (supabaseAdmin: ReturnType<typeof createClient>): Promise<AdminChannel[]> => {
+  const { data, error } = await supabaseAdmin
+    .from('telegram_required_channels')
+    .select('id,channel_id,title,join_url,is_enabled')
+    .eq('is_enabled', true)
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  return (data || []) as AdminChannel[];
+};
+
+const sendSubscriptionPrompt = async (
+  chatId: number,
+  channels: AdminChannel[],
+  missing: AdminChannel[]
+): Promise<void> => {
+  const buttons = missing.map((channel) => [{ text: `📢 ${channel.title}`, url: channel.join_url }]);
+  buttons.push([{ text: '✅ Obunani tekshirish', callback_data: 'sub:check' }]);
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text: `🛍 <b>ZAVEN do‘konidan foydalanish uchun kanal${channels.length === 1 ? 'ga' : 'larga'} obuna bo‘ling.</b>\n\nObuna bo‘lgach, «Obunani tekshirish» tugmasini bosing.`,
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: buttons },
+  });
+};
+
+const sendStartFlow = async (
+  chatId: number,
+  fromId: number,
+  profileName: string,
+  clickableProfileName: string,
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<void> => {
+  const channels = await loadEnabledChannels(supabaseAdmin);
+  const checks = await Promise.all(channels.map(async (channel) => ({
+    channel,
+    member: await getChannelMembership(fromId, channel.channel_id),
+  })));
+  const missing = checks.filter((item) => !item.member).map((item) => item.channel);
+  if (missing.length) {
+    await sendSubscriptionPrompt(chatId, channels, missing);
+    return;
+  }
+
+  const { data: savedIdentity, error } = await supabaseAdmin
+    .from('telegram_bot_identities')
+    .select('phone_shared_at')
+    .eq('telegram_user_id', fromId)
+    .maybeSingle();
+  if (error) {
+    console.error('Telegram identity lookup error:', error.code || error.message);
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: 'Telefon raqamingiz holatini tekshirishda xatolik bo‘ldi. Birozdan so‘ng /start ni qayta bosing.',
+    });
+    return;
+  }
+
+  if (savedIdentity?.phone_shared_at) {
+    await sendStoreWelcomeMessage(
+      chatId,
+      `🎉 <b>Xush kelibsiz, ${clickableProfileName || escapeHtml(profileName)}!</b>\n\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`
+    );
+    return;
+  }
+
+  await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    parse_mode: 'HTML',
+    text: `✨ Assalomu alaykum, ${clickableProfileName || escapeHtml(profileName)}!\n\n📱 Xaridni boshlash uchun quyidagi tugma orqali telefon raqamingizni ulashing.`,
+    reply_markup: {
+      keyboard: [[{ text: `📱 ${CONTACT_BUTTON_TEXT}`, request_contact: true }]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    },
+  });
+};
+
+const showAdminStats = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const [users, newUsers, customers, products, categories, channels, ordersResult] = await Promise.all([
+    countRows(supabaseAdmin, 'telegram_bot_users'),
+    countRows(supabaseAdmin, 'telegram_bot_users', today.toISOString()),
+    countRows(supabaseAdmin, 'customers'),
+    countRows(supabaseAdmin, 'products'),
+    countRows(supabaseAdmin, 'categories'),
+    countRows(supabaseAdmin, 'telegram_required_channels'),
+    supabaseAdmin.from('orders').select('status,total_amount,created_at').eq('is_deleted', false),
+  ]);
+  if (ordersResult.error) throw ordersResult.error;
+  const orders = ordersResult.data || [];
+  const todayOrders = orders.filter((order) => order.created_at >= today.toISOString()).length;
+  const processingOrders = orders.filter((order) => ['new', 'confirmed', 'preparing', 'shipped'].includes(order.status)).length;
+  const deliveredTotal = orders
+    .filter((order) => order.status === 'delivered')
+    .reduce((sum, order) => sum + Number(order.total_amount || 0), 0);
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text: [
+      '📊 <b>ZAVEN statistikasi</b>',
+      '',
+      `👥 Botga kirganlar: <b>${users}</b> (bugun: ${newUsers})`,
+      `🧾 Mijoz profillari: <b>${customers}</b>`,
+      `📦 Buyurtmalar: <b>${orders.length}</b> (bugun: ${todayOrders})`,
+      `🕒 Jarayondagi buyurtmalar: <b>${processingOrders}</b>`,
+      `✅ Yetkazilgan buyurtmalar summasi: <b>${deliveredTotal.toLocaleString('uz-UZ')} so‘m</b>`,
+      `🛒 Mahsulotlar: <b>${products}</b> · Toifalar: <b>${categories}</b>`,
+      `📢 Majburiy kanal sozlamalari: <b>${channels}</b>`,
+    ].join('\n'),
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
+  });
+};
+
+const showAdminOrders = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
+  const { data, error } = await supabaseAdmin
+    .from('orders')
+    .select('order_number,customer_name,customer_phone,status,total_amount,created_at,items,is_deleted')
+    .eq('is_deleted', false)
+    .order('created_at', { ascending: false })
+    .limit(10);
+  if (error) throw error;
+  const rows = data || [];
+  const text = rows.length
+    ? `🛍 <b>So‘nggi ${rows.length} ta buyurtma</b>\n\n` + rows.map((order) =>
+        `#${escapeHtml(order.order_number)} · ${escapeHtml(order.status)}\n` +
+        `👤 ${escapeHtml(order.customer_name)} · ${escapeHtml(order.customer_phone)}\n` +
+        `📋 ${(Array.isArray(order.items) ? order.items : []).map((item: Record<string, unknown>) => `${escapeHtml(item.name || item.productName || 'Mahsulot')} × ${Number(item.quantity || item.qty || 1)}`).join(', ') || 'Mahsulot maʼlumoti yo‘q'}\n` +
+        `💳 ${Number(order.total_amount || 0).toLocaleString('uz-UZ')} so‘m · ${new Date(order.created_at).toLocaleDateString('uz-UZ')}`
+      ).join('\n\n')
+    : 'Hozircha buyurtmalar yo‘q.';
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
+  });
+};
+
+const showAdminUsers = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
+  const { data, error } = await supabaseAdmin
+    .from('telegram_bot_users')
+    .select('telegram_user_id,first_name,last_name,username,last_seen_at')
+    .order('last_seen_at', { ascending: false })
+    .limit(10);
+  if (error) throw error;
+  const rows = data || [];
+  const text = rows.length
+    ? `👥 <b>Botning so‘nggi ${rows.length} foydalanuvchisi</b>\n\n` + rows.map((user) =>
+        `• ${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'Nomsiz')}` +
+        `${user.username ? ` · @${escapeHtml(user.username)}` : ''}\n` +
+        `<code>${escapeHtml(user.telegram_user_id)}</code> · ${new Date(user.last_seen_at).toLocaleDateString('uz-UZ')}`
+      ).join('\n\n')
+    : 'Hali foydalanuvchilar yo‘q.';
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text,
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
+  });
+};
+
+const showAdminChannels = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
+  const { data, error } = await supabaseAdmin
+    .from('telegram_required_channels')
+    .select('id,channel_id,title,join_url,is_enabled')
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  const channels = (data || []) as AdminChannel[];
+  const keyboard: Array<Array<Record<string, string>>> = channels.map((channel) => ([
+    { text: `${channel.is_enabled ? '🟢' : '⚪'} ${channel.title}`, callback_data: `adm:toggle:${channel.id}` },
+    { text: '🗑', callback_data: `adm:delete:${channel.id}` },
+  ]));
+  keyboard.push([{ text: '➕ Kanal qo‘shish bo‘yicha yo‘riqnoma', callback_data: 'adm:addhelp' }]);
+  keyboard.push([{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]);
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text: channels.length
+      ? '📢 <b>Majburiy obuna kanallari</b>\nKanal nomini bosib obunani yoqing/o‘chiring. 🗑 orqali ro‘yxatdan olib tashlang.'
+      : '📢 Hozircha majburiy obuna kanali yo‘q.',
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: keyboard },
+  });
+};
+
+const handleAdminCallback = async (
+  callback: Record<string, any>,
+  chatId: number,
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<void> => {
+  const data = String(callback.data || '');
+  const messageId = Number(callback.message?.message_id) || undefined;
+  const callbackId = String(callback.id || '');
+  const adminId = Number(callback.from?.id);
+  if (data === 'sub:check') {
+    await answerCallback(callbackId);
+    const first = String(callback.from?.first_name || 'Mijoz');
+    const last = String(callback.from?.last_name || '').trim();
+    const profileName = [first, last].filter(Boolean).join(' ');
+    const username = String(callback.from?.username || '').trim();
+    const clickable = buildClickableTelegramMention(adminId, profileName);
+    const channels = await loadEnabledChannels(supabaseAdmin);
+    const checks = await Promise.all(channels.map(async (channel) => ({
+      channel,
+      member: await getChannelMembership(adminId, channel.channel_id),
+    })));
+    const missing = checks.filter((item) => !item.member).map((item) => item.channel);
+    if (missing.length) {
+      await sendSubscriptionPrompt(chatId, channels, missing);
+      return;
+    }
+    const { error } = await supabaseAdmin.from('telegram_bot_users').upsert({
+      telegram_user_id: adminId,
+      first_name: first,
+      last_name: last || null,
+      username: username || null,
+      last_seen_at: new Date().toISOString(),
+    }, { onConflict: 'telegram_user_id' });
+    if (error) console.error('Telegram user tracking warning:', error.code || error.message);
+    await sendStartFlow(chatId, adminId, profileName, clickable, supabaseAdmin);
+    return;
+  }
+
+  if (!isBotAdmin(adminId)) {
+    await answerCallback(callbackId, 'Bu bo‘lim faqat admin uchun.', true);
+    return;
+  }
+  await answerCallback(callbackId);
+  try {
+    if (data === 'adm:home') return await sendAdminMenu(chatId, messageId);
+    if (data === 'adm:stats') return await showAdminStats(chatId, supabaseAdmin);
+    if (data === 'adm:orders') return await showAdminOrders(chatId, supabaseAdmin);
+    if (data === 'adm:users') return await showAdminUsers(chatId, supabaseAdmin);
+    if (data === 'adm:channels') return await showAdminChannels(chatId, supabaseAdmin);
+    if (data === 'adm:addhelp') {
+      await safeTelegramApi('sendMessage', {
+        chat_id: chatId,
+        text: 'Kanalga botni administrator qilib qo‘shing, so‘ng yuboring:\n<code>/kanal_qosh @kanal https://t.me/kanal</code>\n\nYopiq kanal uchun kanal ID va taklif havolasidan foydalaning:\n<code>/kanal_qosh -1001234567890 https://t.me/+taklif</code>',
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+    const [, action, id] = data.split(':');
+    if (action === 'toggle' && id) {
+      const { data: channel, error } = await supabaseAdmin.from('telegram_required_channels')
+        .select('is_enabled').eq('id', id).maybeSingle();
+      if (error || !channel) throw error || new Error('Kanal topilmadi');
+      const result = await supabaseAdmin.from('telegram_required_channels')
+        .update({ is_enabled: !channel.is_enabled, updated_at: new Date().toISOString() })
+        .eq('id', id);
+      if (result.error) throw result.error;
+      return await showAdminChannels(chatId, supabaseAdmin);
+    }
+    if (action === 'delete' && id) {
+      const result = await supabaseAdmin.from('telegram_required_channels').delete().eq('id', id);
+      if (result.error) throw result.error;
+      return await showAdminChannels(chatId, supabaseAdmin);
+    }
+  } catch (error) {
+    console.error('Telegram admin callback error:', error instanceof Error ? error.message : 'unknown');
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Amalni bajarishda xatolik. Supabase migratsiyasini qo‘llanganini tekshiring.' });
+  }
+};
+
+const addRequiredChannel = async (
+  chatId: number,
+  fromId: number,
+  text: string,
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<void> => {
+  if (!isBotAdmin(fromId)) {
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Bu buyruq faqat admin uchun.' });
+    return;
+  }
+  const [, channelId, suppliedUrl] = text.trim().split(/\s+/);
+  if (!channelId || !suppliedUrl || !/^https:\/\/t\.me\//i.test(suppliedUrl)) {
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: 'Format: /kanal_qosh @kanal https://t.me/kanal\nYopiq kanal: /kanal_qosh -100... https://t.me/+taklif',
+    });
+    return;
+  }
+  try {
+    const chat = await telegramApi('getChat', { chat_id: channelId });
+    if (!['channel', 'supergroup'].includes(chat.result?.type)) throw new Error('Bu Telegram kanal yoki superguruh emas.');
+    const bot = await telegramApi('getMe', {});
+    const botMember = await telegramApi('getChatMember', { chat_id: channelId, user_id: bot.result.id });
+    if (!['creator', 'administrator'].includes(botMember.result?.status)) {
+      throw new Error('Botga kanal administratori huquqini bering.');
+    }
+    const result = await supabaseAdmin.from('telegram_required_channels').upsert({
+      channel_id: String(chat.result.id),
+      title: String(chat.result.title || channelId),
+      join_url: suppliedUrl,
+      is_enabled: true,
+      added_by_telegram_user_id: fromId,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'channel_id' });
+    if (result.error) throw result.error;
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: `✅ «${String(chat.result.title || channelId)}» kanali qo‘shildi.` });
+    await showAdminChannels(chatId, supabaseAdmin);
+  } catch (error) {
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: `Kanal qo‘shilmadi: ${error instanceof Error ? error.message : 'Telegram API xatosi'}`,
+    });
   }
 };
 
@@ -131,6 +497,13 @@ Deno.serve(async (req) => {
 
   if (update.action === 'configure_bot_menu') {
     const deleteOk = await safeTelegramApi('deleteMyCommands', {});
+    const commandsOk = await safeTelegramApi('setMyCommands', {
+      commands: [
+        { command: 'start', description: 'Do‘konni ochish' },
+        { command: 'admin', description: 'Admin boshqaruvi' },
+        { command: 'myid', description: 'Telegram ID raqamimni ko‘rish' },
+      ],
+    });
     const menuOk = await safeTelegramApi('setChatMenuButton', {
       menu_button: {
         type: 'web_app',
@@ -139,38 +512,43 @@ Deno.serve(async (req) => {
       },
     });
     return Response.json({
-      ok: Boolean(deleteOk && menuOk),
+      ok: Boolean(deleteOk && commandsOk && menuOk),
       deleteCommandsOk: deleteOk,
+      commandsOk,
       menuButtonOk: menuOk,
     });
   }
 
   const message = update.message;
-  if (!message?.chat?.id || !message?.from?.id) return new Response('OK');
-  if (message.chat.type && message.chat.type !== 'private') return new Response('OK');
+  const callback = update.callback_query;
+  const actor = callback?.from || message?.from;
+  const chat = callback?.message?.chat || message?.chat;
+  if (!chat?.id || !actor?.id) return new Response('OK');
+  if (chat.type && chat.type !== 'private') return new Response('OK');
 
-  const chatId = Number(message.chat.id);
-  const fromId = Number(message.from.id);
-  const firstName =
-    typeof message.from.first_name === 'string' && message.from.first_name.trim()
-      ? message.from.first_name.trim()
-      : 'Mijoz';
-  const lastName =
-    typeof message.from.last_name === 'string' && message.from.last_name.trim()
-      ? message.from.last_name.trim()
-      : null;
+  const chatId = Number(chat.id);
+  const fromId = Number(actor.id);
+  const firstName = typeof actor.first_name === 'string' && actor.first_name.trim()
+    ? actor.first_name.trim()
+    : 'Mijoz';
+  const lastName = typeof actor.last_name === 'string' && actor.last_name.trim()
+    ? actor.last_name.trim()
+    : null;
   const profileName = [firstName, lastName].filter(Boolean).join(' ').trim();
   const clickableProfileName = buildClickableTelegramMention(fromId, profileName);
   const username =
-    typeof message.from.username === 'string' && message.from.username.trim()
-      ? `@${message.from.username.trim()}`
+    typeof actor.username === 'string' && actor.username.trim()
+      ? actor.username.trim()
       : null;
 
   const isStartCommand =
-    typeof message.text === 'string' && /^\/start(?:\s|$)/i.test(message.text.trim());
-  const hasContact = Boolean(message.contact);
-
-  if (!isStartCommand && !hasContact) {
+    typeof message?.text === 'string' && /^\/start(?:\s|$)/i.test(message.text.trim());
+  const isMyIdCommand = /^\/myid(?:@\w+)?$/i.test(typeof message?.text === 'string' ? message.text.trim() : '');
+  const hasContact = Boolean(message?.contact);
+  const text = typeof message?.text === 'string' ? message.text.trim() : '';
+  const isAdminCommand = /^\/admin(?:@\w+)?$/i.test(text);
+  const isAddChannelCommand = /^\/kanal_qosh(?:@\w+)?\b/i.test(text);
+  if (!callback && !isStartCommand && !hasContact && !isAdminCommand && !isAddChannelCommand && !isMyIdCommand) {
     return new Response('OK');
   }
 
@@ -182,13 +560,52 @@ Deno.serve(async (req) => {
     supabaseAdmin,
     update.update_id,
     fromId,
-    isStartCommand ? 'start' : 'contact'
+    callback ? 'callback' : isStartCommand ? 'start' : hasContact ? 'contact' : 'message'
   );
   if (claimStatus === 'duplicate') {
     return new Response('OK');
   }
 
+  if (callback) {
+    await handleAdminCallback(callback, chatId, supabaseAdmin);
+    return new Response('OK');
+  }
+
+  if (isMyIdCommand) {
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: `Telegram ID raqamingiz: <code>${fromId}</code>\nUni Supabase Edge Function Secrets ichidagi <code>TELEGRAM_BOT_ADMIN_IDS</code> qiymatiga kiriting.`,
+      parse_mode: 'HTML',
+    });
+    return new Response('OK');
+  }
+
+  if (isAdminCommand) {
+    if (isBotAdmin(fromId)) await sendAdminMenu(chatId);
+    else await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Bu menyu faqat admin uchun.' });
+    return new Response('OK');
+  }
+
+  if (isAddChannelCommand) {
+    await addRequiredChannel(chatId, fromId, text, supabaseAdmin);
+    return new Response('OK');
+  }
+
+  if (!isStartCommand && !hasContact) return new Response('OK');
+
   if (isStartCommand) {
+    const now = new Date().toISOString();
+    const { error: trackingError } = await supabaseAdmin.from('telegram_bot_users').upsert({
+      telegram_user_id: fromId,
+      first_name: firstName,
+      last_name: lastName,
+      username,
+      last_seen_at: now,
+    }, { onConflict: 'telegram_user_id' });
+    if (trackingError) {
+      console.error('Telegram user tracking warning:', trackingError.code || trackingError.message);
+    }
+
     await safeTelegramApi('setChatMenuButton', {
       chat_id: chatId,
       menu_button: {
@@ -197,44 +614,22 @@ Deno.serve(async (req) => {
         web_app: { url: MINI_APP_URL },
       },
     });
-
-    const { data: savedIdentity, error: identityLookupError } = await supabaseAdmin
-      .from('telegram_bot_identities')
-      .select('phone_shared_at')
-      .eq('telegram_user_id', fromId)
-      .maybeSingle();
-
-    if (identityLookupError) {
-      console.error('Telegram identity lookup error:', identityLookupError.code || identityLookupError.message);
-      await safeTelegramApi('sendMessage', {
-        chat_id: chatId,
-        text: 'Hozir telefon raqamingiz holatini tekshira olmadim. Iltimos, birozdan so‘ng /start ni qayta bosing.',
-      });
-      return new Response('OK');
-    }
-
-    if (savedIdentity?.phone_shared_at) {
-      await sendStoreWelcomeMessage(
-        chatId,
-        `🎉 <b>Xush kelibsiz, ${clickableProfileName}!</b>\n\n🛍️ ZAVEN do‘koniga kirib, xaridni boshlashingiz mumkin.`
-      );
-      return new Response('OK');
-    }
-
-    await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
-
-    await safeTelegramApi('sendMessage', {
-      chat_id: chatId,
-      parse_mode: 'HTML',
-      text: `✨ Assalomu alaykum, ${clickableProfileName}!\n\n📱 Xaridni boshlash uchun quyidagi tugma orqali telefon raqamingizni ulashing.`,
-      reply_markup: {
-        keyboard: [[{ text: `📱 ${CONTACT_BUTTON_TEXT}`, request_contact: true }]],
-        resize_keyboard: true,
-        one_time_keyboard: true,
-      },
-    });
-
+    const channels = await loadEnabledChannels(supabaseAdmin);
+    const memberships = await Promise.all(channels.map((channel) => getChannelMembership(fromId, channel.channel_id)));
+    const missing = channels.filter((_, index) => !memberships[index]);
+    if (missing.length) await sendSubscriptionPrompt(chatId, channels, missing);
+    else await sendStartFlow(chatId, fromId, profileName, clickableProfileName, supabaseAdmin);
     return new Response('OK');
+  }
+
+  if (hasContact) {
+    const channels = await loadEnabledChannels(supabaseAdmin);
+    const memberships = await Promise.all(channels.map((channel) => getChannelMembership(fromId, channel.channel_id)));
+    const missing = channels.filter((_, index) => !memberships[index]);
+    if (missing.length) {
+      await sendSubscriptionPrompt(chatId, channels, missing);
+      return new Response('OK');
+    }
   }
 
   if (hasContact) {

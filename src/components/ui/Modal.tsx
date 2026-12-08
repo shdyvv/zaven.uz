@@ -106,7 +106,7 @@ export const Modal: React.FC<ModalProps> = ({
 
       {/* Dialog Box — Constrained to visible screen space with safe-area padding */}
       <div
-        className={`zaven-modal-dialog relative flex w-full min-w-0 min-h-0 ${maxWidthClass} max-h-[calc(100vh-2rem)] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
+        className={`zaven-modal-dialog relative ${fillViewport ? 'grid grid-rows-[auto_minmax(0,1fr)_auto]' : 'flex flex-col'} w-full min-w-0 min-h-0 ${maxWidthClass} max-h-[calc(100vh-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
         style={(() => {
           const viewportHeight = visualViewportBounds
             ? `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`
@@ -136,7 +136,7 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
 
         {/* Scrollable Content Body */}
-        <div data-zaven-scroll-area="true" className="p-4 sm:p-5 overflow-y-auto overscroll-contain scrollbar-thin flex-1 min-h-0">
+        <div data-zaven-scroll-area="true" className={`p-4 sm:p-5 overflow-y-auto overscroll-contain scrollbar-thin min-h-0 ${fillViewport ? '' : 'flex-1'}`}>
           {children}
         </div>
 
