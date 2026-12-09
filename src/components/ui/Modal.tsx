@@ -14,9 +14,8 @@ export interface ModalProps {
 }
 
 /**
- * Centered within the visible viewport. Long product forms can opt into
- * viewport-level scrolling so the action footer remains reachable at the end.
- * The underlying page stays locked while the modal is open.
+ * Centered within the visible viewport. Long forms scroll inside the dialog,
+ * keeping the title and action footer reachable. The page stays locked.
  */
 export const Modal: React.FC<ModalProps> = ({
   isOpen,
@@ -83,7 +82,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-[100] flex items-center px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6 ${fillViewport ? 'justify-start overflow-y-auto overscroll-contain scrollbar-thin' : 'justify-center overflow-hidden'}`}
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
       style={
         visualViewportBounds
           ? {
@@ -112,7 +111,7 @@ export const Modal: React.FC<ModalProps> = ({
             ? `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`
             : 'calc(100dvh - 2rem)';
           return fillViewport
-            ? { height: 'auto', maxHeight: 'none' }
+            ? { height: viewportHeight, maxHeight: viewportHeight }
             : { maxHeight: viewportHeight };
         })()}
       >
@@ -135,7 +134,7 @@ export const Modal: React.FC<ModalProps> = ({
         </div>
 
         {/* Scrollable Content Body */}
-        <div data-zaven-scroll-area="true" className={`p-4 sm:p-5 min-w-0 ${fillViewport ? '' : 'overflow-y-auto overscroll-contain scrollbar-thin flex-1 min-h-0'}`}>
+        <div data-zaven-scroll-area="true" className="p-4 sm:p-5 min-w-0 overflow-y-auto overscroll-contain scrollbar-thin flex-1 min-h-0">
           {children}
         </div>
 
