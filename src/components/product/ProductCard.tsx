@@ -13,6 +13,7 @@ import { useStore } from '../../context/StoreContext';
 import { useThemeLanguage } from '../../context/ThemeLanguageContext';
 import { formatUZS, calculateDiscountPercent } from '../../utils/format';
 import { ProductImage } from '../ui/ProductImage';
+import { isTelegramMiniApp } from '../../lib/telegram';
 
 export interface ProductCardProps {
   product: Product;
@@ -41,6 +42,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const category = categories.find((c) => c.id === product.categoryId);
   const localizedProduct = getProductText(product);
   const localizedCategory = category ? getCategoryText(category) : null;
+  const isMiniApp = isTelegramMiniApp();
 
   const cartItem = cart.find((item) => item.productId === product.id);
   const quantityInCart = cartItem ? cartItem.quantity : 0;
@@ -107,10 +109,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   };
 
   return (
-    <article className="min-w-0 w-full group bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] overflow-hidden flex flex-col justify-between h-full shadow-sm transition-all duration-200 hover:border-brand-green/60 dark:hover:border-brand-gold/60 hover:shadow-card-hover">
+    <article className={`min-w-0 w-full group bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] overflow-hidden flex flex-col justify-between h-full shadow-sm transition-all duration-200 hover:border-brand-green/60 dark:hover:border-brand-gold/60 hover:shadow-card-hover ${isMiniApp ? 'telegram-miniapp-product-card' : ''}`}>
       <div className="flex-1 flex flex-col min-w-0">
         {/* 1:1 Square Image Container */}
-        <div className="relative aspect-square bg-gray-100 dark:bg-[#1A3028] overflow-hidden shrink-0">
+        <div className={`relative ${isMiniApp ? 'aspect-[4/3]' : 'aspect-square'} bg-gray-100 dark:bg-[#1A3028] overflow-hidden shrink-0`}>
           <Link
             to={`/product/${product.slug}`}
             onClick={handleProductLinkClick}
@@ -128,7 +130,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               alt={localizedProduct.name}
               loading="lazy"
               draggable={false}
-              className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${
+              className={`w-full h-full ${isMiniApp ? 'object-contain' : 'object-cover'} transition-transform duration-300 group-hover:scale-105 ${
                 isOutOfStock ? 'opacity-60 grayscale-[25%]' : ''
               }`}
             />
@@ -221,7 +223,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {/* Tappable Card Body */}
         <div
           onClick={handleNavigateToProduct}
-          className="p-3 sm:p-4 flex-1 flex flex-col justify-between gap-2 min-w-0 cursor-pointer"
+          className={`flex-1 flex flex-col justify-between gap-2 min-w-0 cursor-pointer ${isMiniApp ? 'p-2 sm:p-3' : 'p-3 sm:p-4'}`}
         >
           <div className="min-w-0">
             {showCategoryName && category && localizedCategory && (
@@ -242,7 +244,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 recordRecentlyViewed(product.id);
               }}
               title={localizedProduct.name}
-              className="block text-xs sm:text-sm font-bold text-gray-900 dark:text-gray-100 group-hover:text-brand-green transition-colors line-clamp-2 min-h-[2.2rem] sm:min-h-[2.5rem] leading-snug break-words"
+              className={`block ${isMiniApp ? 'text-[11px] sm:text-xs min-h-[2rem]' : 'text-xs sm:text-sm min-h-[2.2rem] sm:min-h-[2.5rem]'} font-bold text-gray-900 dark:text-gray-100 group-hover:text-brand-green transition-colors line-clamp-2 leading-snug break-words`}
             >
               {localizedProduct.name}
             </Link>
@@ -251,7 +253,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {/* Requirement #4: Price & Status Row (No exact remaining stock number on catalog cards) */}
           <div className="pt-2 border-t border-gray-100 dark:border-[#28453B] min-w-0">
             <div className="flex flex-col min-w-0">
-              <span className="text-sm sm:text-base font-extrabold text-brand-green leading-tight truncate">
+              <span className={`${isMiniApp ? 'text-[13px] sm:text-sm' : 'text-sm sm:text-base'} font-extrabold text-brand-green leading-tight truncate`}>
                 {formatUZS(effectivePrice)}
               </span>
               {product.salePrice ? (

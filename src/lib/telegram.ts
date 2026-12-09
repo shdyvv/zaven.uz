@@ -79,6 +79,10 @@ export const getPublicTelegramBotUrl = (): string => {
 
 export const initTelegramMiniAppUi = (): void => {
   if (typeof window === 'undefined') return;
+  document.documentElement.classList.toggle(
+    'telegram-miniapp',
+    isTelegramMiniApp()
+  );
   try {
     window.Telegram?.WebApp?.ready();
     window.Telegram?.WebApp?.expand();

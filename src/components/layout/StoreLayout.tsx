@@ -5,6 +5,7 @@ import { StoreHeader } from './StoreHeader';
 import { StoreFooter } from './StoreFooter';
 import { useStore } from '../../context/StoreContext';
 import { useThemeLanguage } from '../../context/ThemeLanguageContext';
+import { isTelegramMiniApp } from '../../lib/telegram';
 
 interface StoreLayoutProps {
   children: React.ReactNode;
@@ -14,6 +15,7 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ children }) => {
   const { cart } = useStore();
   const { t } = useThemeLanguage();
   const location = useLocation();
+  const isMiniApp = isTelegramMiniApp();
 
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -30,7 +32,7 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ children }) => {
     >
       <StoreHeader />
 
-      <main className={`flex-1 bg-transparent ${isCheckoutPage ? 'min-w-0' : ''}`}>
+      <main className={`flex-1 bg-transparent ${isCheckoutPage ? 'min-w-0' : ''} ${isMiniApp ? 'telegram-miniapp-content' : ''}`}>
         {children}
       </main>
 

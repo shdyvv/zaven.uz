@@ -189,6 +189,12 @@ body.zaven-modal-open .zaven-desktop-cart {
   padding-right: 1rem;
 }
 
+/* Telegram's desktop Mini App window is often wider than a phone viewport.
+   Keep the shop column compact there; narrow phone widths remain full-width. */
+html.telegram-miniapp .telegram-miniapp-content .zaven-page-container {
+  max-width: 25rem;
+}
+
 .checkout-page :is(h1, h2, h3, form, section, label, input, textarea, select, button, [tabindex], [data-checkout-section]) {
   scroll-margin-top: calc(var(--zaven-store-header-height, 6rem) + 0.75rem);
   scroll-margin-bottom: calc(6.75rem + env(safe-area-inset-bottom));
