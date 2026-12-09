@@ -463,7 +463,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       id: editingProductId,
       slug:
         existingProd?.slug ||
-        `${slugify(prodName)}-${Date.now().toString().slice(-4)}`,
+        `${slugify(prodName)}-${slugify(prodSku).toLowerCase()}`,
       sku: prodSku.trim().toUpperCase(),
       name: prodName.trim(),
       categoryId: prodCategoryId,

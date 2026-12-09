@@ -2760,6 +2760,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           const duplicateSkuError = raw.code === '23505'
             && (raw.message.toLowerCase().includes('sku')
               || raw.details?.toLowerCase().includes('sku'));
+          const duplicateSlugError = raw.code === '23505'
+            && (raw.message.toLowerCase().includes('slug')
+              || raw.details?.toLowerCase().includes('slug'));
           const diagnostics = [raw.message, raw.details, raw.hint, raw.code]
             .filter((part): part is string => Boolean(part))
             .join(' · ')
@@ -2768,6 +2771,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             ? 'Tanlangan toifa bazada topilmadi. Supabase katalog migrationini qoʻllab, sahifani yangilang.'
             : duplicateSkuError
             ? 'Bu SKU kodi boshqa mahsulotda ishlatilgan. Yangi, takrorlanmagan SKU kiriting.'
+            : duplicateSlugError
+            ? 'Bu mahsulot nomi va SKU kombinatsiyasi mavjud ekan. SKU kodini yangilang va qayta saqlang.'
             : `${friendlyReason} Sabab: ${diagnostics}`;
           addToast({ type: 'error', title: 'Mahsulot saqlanmadi', description: reason });
           return { ok: false, error: reason };
