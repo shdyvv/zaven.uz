@@ -2063,13 +2063,6 @@ export const CartCheckoutPage: React.FC = () => {
                       >
                         Saqlangan manzillardan tanlash
                       </button>
-                      <button
-                        type="button"
-                        onClick={startAddressEditing}
-                        className="min-h-11 rounded-xl border border-[#0F3D2E] bg-[#0F3D2E] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#16533F] active:bg-[#09261C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Tahrirlash
-                      </button>
                     </div>
                   </div>
                 )}
