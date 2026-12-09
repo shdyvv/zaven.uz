@@ -82,7 +82,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
+      className="fixed inset-0 z-[100] flex items-start justify-center overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
       style={
         visualViewportBounds
           ? {
@@ -105,7 +105,7 @@ export const Modal: React.FC<ModalProps> = ({
 
       {/* Dialog Box — Constrained to visible screen space with safe-area padding */}
       <div
-        className={`zaven-modal-dialog relative flex w-full min-w-0 min-h-0 shrink-0 flex-col ${maxWidthClass} max-h-[calc(100vh-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
+        className={`zaven-modal-dialog relative my-auto flex w-full min-w-0 min-h-0 flex-col ${maxWidthClass} max-h-[calc(100vh-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
         style={(() => {
           const viewportHeight = visualViewportBounds
             ? `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`
