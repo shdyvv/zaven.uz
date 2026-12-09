@@ -2409,8 +2409,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           'submit-order-receipt',
           {
             body: {
-              order: targetOrder,
-              receiptBase64: null,
+              action: 'retry_telegram_notification',
+              orderNumber: targetOrder.orderNumber,
             },
           }
         );

@@ -130,7 +130,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               alt={localizedProduct.name}
               loading="lazy"
               draggable={false}
-              className={`w-full h-full ${isMiniApp ? 'object-contain' : 'object-cover'} transition-transform duration-300 group-hover:scale-105 ${
+              className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-105 ${
                 isOutOfStock ? 'opacity-60 grayscale-[25%]' : ''
               }`}
             />
