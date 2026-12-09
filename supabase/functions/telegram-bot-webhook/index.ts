@@ -64,19 +64,40 @@ const safeTelegramApi = async (
 
 type AdminChannel = { id: string; channel_id: string; title: string; join_url: string; is_enabled: boolean };
 
-const isBotAdmin = (userId: number): boolean => BOT_ADMIN_IDS.has(String(userId));
+const isRootBotAdmin = (userId: number): boolean => BOT_ADMIN_IDS.has(String(userId));
 
-const sendAdminMenu = async (chatId: number, messageId?: number): Promise<void> => {
+const isBotAdmin = async (
+  userId: number,
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<boolean> => {
+  if (isRootBotAdmin(userId)) return true;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('telegram_bot_admins')
+      .select('telegram_user_id')
+      .eq('telegram_user_id', userId)
+      .maybeSingle();
+    if (error) throw error;
+    return Boolean(data);
+  } catch (error) {
+    console.error('Telegram admin lookup warning:', error instanceof Error ? error.message : 'unknown');
+    return false;
+  }
+};
+
+const sendAdminMenu = async (chatId: number, messageId?: number, isRootAdmin = false): Promise<void> => {
+  const keyboard = [
+    [{ text: '📊 Statistika', callback_data: 'adm:stats' }, { text: '🛍 Buyurtmalar', callback_data: 'adm:orders' }],
+    [{ text: '👥 Foydalanuvchilar', callback_data: 'adm:users' }],
+    [{ text: '📢 Majburiy obuna kanallari', callback_data: 'adm:channels' }],
+  ];
+  if (isRootAdmin) keyboard.push([{ text: '🛡 Adminlar', callback_data: 'adm:admins' }]);
   const payload = {
     chat_id: chatId,
     text: '🛠 <b>ZAVEN bot boshqaruvi</b>\nKerakli bo‘limni tanlang:',
     parse_mode: 'HTML',
     reply_markup: {
-      inline_keyboard: [
-        [{ text: '📊 Statistika', callback_data: 'adm:stats' }, { text: '🛍 Buyurtmalar', callback_data: 'adm:orders' }],
-        [{ text: '👥 Foydalanuvchilar', callback_data: 'adm:users' }],
-        [{ text: '📢 Majburiy obuna kanallari', callback_data: 'adm:channels' }],
-      ],
+      inline_keyboard: keyboard,
     },
   };
   if (messageId) {
@@ -275,6 +296,42 @@ const showAdminUsers = async (chatId: number, supabaseAdmin: ReturnType<typeof c
   });
 };
 
+const showAdminAdmins = async (
+  chatId: number,
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<void> => {
+  const { data: rows, error } = await supabaseAdmin
+    .from('telegram_bot_admins')
+    .select('telegram_user_id,added_by_telegram_user_id,created_at')
+    .order('created_at', { ascending: true });
+  if (error) throw error;
+  const ids = (rows || []).map((row) => String(row.telegram_user_id));
+  const profiles = ids.length
+    ? await supabaseAdmin.from('telegram_bot_users')
+      .select('telegram_user_id,first_name,last_name,username')
+      .in('telegram_user_id', ids)
+    : { data: [], error: null };
+  if (profiles.error) throw profiles.error;
+  const profileById = new Map((profiles.data || []).map((profile) => [String(profile.telegram_user_id), profile]));
+  const dynamicLines = (rows || []).map((row) => {
+    const id = String(row.telegram_user_id);
+    const profile = profileById.get(id);
+    const name = [profile?.first_name, profile?.last_name].filter(Boolean).join(' ') || 'Telegram admin';
+    return `• ${escapeHtml(name)}${profile?.username ? ` · @${escapeHtml(profile.username)}` : ''}\n<code>${id}</code>`;
+  });
+  const envLines = [...BOT_ADMIN_IDS].map((id) => `• Asosiy admin (server sozlamasi) · <code>${escapeHtml(id)}</code>`);
+  const body = [...envLines, ...dynamicLines].join('\n\n') || 'Adminlar ro‘yxati bo‘sh.';
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text: `🛡 <b>Bot adminlari</b>\n\n${body}\n\n` +
+      (isRootBotAdmin(chatId)
+        ? 'Qo‘shish: <code>/admin_qosh TELEGRAM_ID</code>\nO‘chirish: <code>/admin_ochir TELEGRAM_ID</code>'
+        : 'Adminlarni faqat asosiy admin boshqaradi.'),
+    parse_mode: 'HTML',
+    reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
+  });
+};
+
 const showAdminChannels = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
   const { data, error } = await supabaseAdmin
     .from('telegram_required_channels')
@@ -336,17 +393,22 @@ const handleAdminCallback = async (
     return;
   }
 
-  if (!isBotAdmin(adminId)) {
+  if (!(await isBotAdmin(adminId, supabaseAdmin))) {
     await answerCallback(callbackId, 'Bu bo‘lim faqat admin uchun.', true);
+    return;
+  }
+  if (data === 'adm:admins' && !isRootBotAdmin(adminId)) {
+    await answerCallback(callbackId, 'Adminlar ro‘yxatini faqat asosiy admin ko‘ra oladi.', true);
     return;
   }
   await answerCallback(callbackId);
   try {
-    if (data === 'adm:home') return await sendAdminMenu(chatId, messageId);
+    if (data === 'adm:home') return await sendAdminMenu(chatId, messageId, isRootBotAdmin(adminId));
     if (data === 'adm:stats') return await showAdminStats(chatId, supabaseAdmin);
     if (data === 'adm:orders') return await showAdminOrders(chatId, supabaseAdmin);
     if (data === 'adm:users') return await showAdminUsers(chatId, supabaseAdmin);
     if (data === 'adm:channels') return await showAdminChannels(chatId, supabaseAdmin);
+    if (data === 'adm:admins') return await showAdminAdmins(chatId, supabaseAdmin);
     if (data === 'adm:addhelp') {
       await safeTelegramApi('sendMessage', {
         chat_id: chatId,
@@ -383,7 +445,7 @@ const addRequiredChannel = async (
   text: string,
   supabaseAdmin: ReturnType<typeof createClient>
 ): Promise<void> => {
-  if (!isBotAdmin(fromId)) {
+  if (!(await isBotAdmin(fromId, supabaseAdmin))) {
     await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Bu buyruq faqat admin uchun.' });
     return;
   }
@@ -420,6 +482,61 @@ const addRequiredChannel = async (
       text: `Kanal qo‘shilmadi: ${error instanceof Error ? error.message : 'Telegram API xatosi'}`,
     });
   }
+};
+
+const manageBotAdmin = async (
+  chatId: number,
+  fromId: number,
+  text: string,
+  action: 'add' | 'remove',
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<void> => {
+  if (!isRootBotAdmin(fromId)) {
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Adminlarni faqat asosiy admin boshqarishi mumkin.' });
+    return;
+  }
+  const targetId = text.trim().split(/\s+/)[1] || '';
+  if (!/^\d{1,20}$/.test(targetId)) {
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: action === 'add'
+        ? 'Format: /admin_qosh TELEGRAM_ID\nIDni ko‘rish uchun botda /myid yuboring.'
+        : 'Format: /admin_ochir TELEGRAM_ID',
+    });
+    return;
+  }
+  if (BOT_ADMIN_IDS.has(targetId)) {
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: 'Bu ID serverdagi asosiy adminlar ro‘yxatida. Uni bot ichidan o‘chirib bo‘lmaydi; Edge Function Secrets ichidagi TELEGRAM_BOT_ADMIN_IDS ni o‘zgartiring.',
+    });
+    return;
+  }
+  if (action === 'add') {
+    const { error } = await supabaseAdmin.from('telegram_bot_admins').upsert({
+      telegram_user_id: targetId,
+      added_by_telegram_user_id: fromId,
+    }, { onConflict: 'telegram_user_id' });
+    if (error) {
+      console.error('Telegram admin add error:', error.code || error.message);
+      await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Admin qo‘shilmadi. telegram_bot_admins migratsiyasini tekshiring.' });
+      return;
+    }
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: `✅ <code>${escapeHtml(targetId)}</code> bot admini qilindi.` , parse_mode: 'HTML' });
+    return;
+  }
+  const { error, count } = await supabaseAdmin.from('telegram_bot_admins')
+    .delete({ count: 'exact' }).eq('telegram_user_id', targetId);
+  if (error) {
+    console.error('Telegram admin removal error:', error.code || error.message);
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Admin o‘chirilmadi. Qayta urinib ko‘ring.' });
+    return;
+  }
+  await safeTelegramApi('sendMessage', {
+    chat_id: chatId,
+    text: count ? `✅ <code>${escapeHtml(targetId)}</code> adminlikdan olindi.` : 'Bu ID dinamik adminlar ro‘yxatida topilmadi.',
+    parse_mode: 'HTML',
+  });
 };
 
 const sendStoreWelcomeMessage = async (chatId: number, text: string): Promise<void> => {
@@ -501,6 +618,9 @@ Deno.serve(async (req) => {
       commands: [
         { command: 'start', description: 'Do‘konni ochish' },
         { command: 'admin', description: 'Admin boshqaruvi' },
+        { command: 'admin_qosh', description: 'Botga admin qo‘shish' },
+        { command: 'admin_ochir', description: 'Bot adminini o‘chirish' },
+        { command: 'kanal_qosh', description: 'Majburiy kanal qo‘shish' },
         { command: 'myid', description: 'Telegram ID raqamimni ko‘rish' },
       ],
     });
@@ -548,7 +668,10 @@ Deno.serve(async (req) => {
   const text = typeof message?.text === 'string' ? message.text.trim() : '';
   const isAdminCommand = /^\/admin(?:@\w+)?$/i.test(text);
   const isAddChannelCommand = /^\/kanal_qosh(?:@\w+)?\b/i.test(text);
-  if (!callback && !isStartCommand && !hasContact && !isAdminCommand && !isAddChannelCommand && !isMyIdCommand) {
+  const isAddAdminCommand = /^\/admin_qosh(?:@\w+)?\b/i.test(text);
+  const isRemoveAdminCommand = /^\/admin_ochir(?:@\w+)?\b/i.test(text);
+  if (!callback && !isStartCommand && !hasContact && !isAdminCommand && !isAddChannelCommand &&
+    !isAddAdminCommand && !isRemoveAdminCommand && !isMyIdCommand) {
     return new Response('OK');
   }
 
@@ -581,13 +704,18 @@ Deno.serve(async (req) => {
   }
 
   if (isAdminCommand) {
-    if (isBotAdmin(fromId)) await sendAdminMenu(chatId);
+    if (await isBotAdmin(fromId, supabaseAdmin)) await sendAdminMenu(chatId, undefined, isRootBotAdmin(fromId));
     else await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Bu menyu faqat admin uchun.' });
     return new Response('OK');
   }
 
   if (isAddChannelCommand) {
     await addRequiredChannel(chatId, fromId, text, supabaseAdmin);
+    return new Response('OK');
+  }
+
+  if (isAddAdminCommand || isRemoveAdminCommand) {
+    await manageBotAdmin(chatId, fromId, text, isAddAdminCommand ? 'add' : 'remove', supabaseAdmin);
     return new Response('OK');
   }
 

@@ -107,6 +107,12 @@ jobs:
           VITE_OWNER_EMAIL: ${{ secrets.VITE_OWNER_EMAIL }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+          TELEGRAM_CUSTOMER_BOT_TOKEN: ${{ secrets.TELEGRAM_CUSTOMER_BOT_TOKEN }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+          TELEGRAM_MINI_APP_URL: ${{ secrets.TELEGRAM_MINI_APP_URL }}
+          TELEGRAM_BOT_ADMIN_IDS: ${{ secrets.TELEGRAM_BOT_ADMIN_IDS }}
+          TELEGRAM_WELCOME_STICKER_ID: ${{ secrets.TELEGRAM_WELCOME_STICKER_ID }}
+          TELEGRAM_SUCCESS_STICKER_ID: ${{ secrets.TELEGRAM_SUCCESS_STICKER_ID }}
         run: |
           if [[ -z "$VITE_OWNER_EMAIL" ]]; then
             echo "::error::Set the VITE_OWNER_EMAIL repository secret before deploying."
@@ -124,8 +130,28 @@ jobs:
               "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN" \
               "TELEGRAM_ADMIN_CHAT_ID=$TELEGRAM_ADMIN_CHAT_ID"
           fi
+
+          CUSTOMER_BOT_TOKEN="${TELEGRAM_CUSTOMER_BOT_TOKEN:-$TELEGRAM_BOT_TOKEN}"
+          if [[ -n "$CUSTOMER_BOT_TOKEN" || -n "$TELEGRAM_WEBHOOK_SECRET" || -n "$TELEGRAM_MINI_APP_URL" ]]; then
+            if [[ -z "$CUSTOMER_BOT_TOKEN" || -z "$TELEGRAM_WEBHOOK_SECRET" || -z "$TELEGRAM_MINI_APP_URL" ]]; then
+              echo "::error::Set TELEGRAM_CUSTOMER_BOT_TOKEN (or TELEGRAM_BOT_TOKEN), TELEGRAM_WEBHOOK_SECRET, and TELEGRAM_MINI_APP_URL together."
+              exit 1
+            fi
+            TELEGRAM_SECRETS=(
+              "TELEGRAM_CUSTOMER_BOT_TOKEN=$CUSTOMER_BOT_TOKEN"
+              "TELEGRAM_WEBHOOK_SECRET=$TELEGRAM_WEBHOOK_SECRET"
+              "TELEGRAM_MINI_APP_URL=$TELEGRAM_MINI_APP_URL"
+            )
+            [[ -z "$TELEGRAM_BOT_ADMIN_IDS" ]] || TELEGRAM_SECRETS+=("TELEGRAM_BOT_ADMIN_IDS=$TELEGRAM_BOT_ADMIN_IDS")
+            [[ -z "$TELEGRAM_WELCOME_STICKER_ID" ]] || TELEGRAM_SECRETS+=("TELEGRAM_WELCOME_STICKER_ID=$TELEGRAM_WELCOME_STICKER_ID")
+            [[ -z "$TELEGRAM_SUCCESS_STICKER_ID" ]] || TELEGRAM_SECRETS+=("TELEGRAM_SUCCESS_STICKER_ID=$TELEGRAM_SUCCESS_STICKER_ID")
+            supabase secrets set "${TELEGRAM_SECRETS[@]}"
+          fi
       - name: Deploy admin-owner-guard Edge Function
         run: supabase functions deploy admin-owner-guard --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Deploy submit-order-receipt Edge Function
         run: supabase functions deploy submit-order-receipt --project-ref "$SUPABASE_PROJECT_ID"
+
+      - name: Deploy telegram-bot-webhook Edge Function
+        run: supabase functions deploy telegram-bot-webhook --project-ref "$SUPABASE_PROJECT_ID"
