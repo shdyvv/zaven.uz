@@ -25,10 +25,11 @@ export default {
           },
         },
         surface: {
-          page: '#EDF2EE',
-          card: '#F7F9F6',
-          subtle: '#E7EEE9',
-          border: '#D8E2DC',
+          page: '#E7EEE9',
+          card: '#F6F8F5',
+          input: '#FAFBF9',
+          subtle: '#ECF2EE',
+          border: '#CBD8CF',
         },
       },
       fontFamily: {

@@ -37,11 +37,11 @@ export const Button: React.FC<ButtonProps> = ({
     primary:
       'bg-[#0F3D2E] text-white hover:bg-[#16533F] active:bg-[#09261C] border border-emerald-500/30 shadow-sm',
     secondary:
-      'bg-brand-green-light text-brand-green hover:bg-[#d5e6df] dark:bg-[#1A332A] dark:text-emerald-200 dark:hover:bg-[#224236] border border-brand-green/20 dark:border-emerald-700/50',
+      'bg-[#E7F1ED] text-[#0F3D2E] hover:bg-[#D5E6DF] active:bg-[#C3DCD1] border border-[#0F3D2E]/25 dark:bg-[#1A332A] dark:text-[#71E2D0] dark:hover:bg-[#234539] dark:active:bg-[#12251E] dark:border-[#2F5246]',
     gold:
       'bg-[#C89D54] text-[#09261C] font-extrabold hover:bg-[#B5893E] active:bg-[#9E7632] shadow-sm',
     outline:
-      'border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 hover:border-brand-green dark:bg-[#12211C] dark:text-gray-100 dark:border-[#2F5246] dark:hover:bg-[#1A3028] dark:hover:border-brand-gold',
+      'border border-[#C5D3CA] bg-[#F7F9F6] text-[#111827] hover:bg-[#E7EEE9] hover:border-[#0F3D2E] active:bg-[#DCE6DF] dark:bg-[#12211C] dark:text-[#F3F4F6] dark:border-[#2F5246] dark:hover:bg-[#1A3028] dark:hover:border-[#C89D54] dark:active:bg-[#0D1915]',
     'outline-light':
       'border-2 border-[#C89D54] bg-[#09261C]/70 text-white hover:bg-[#C89D54] hover:text-[#09261C] shadow-sm',
     ghost:

@@ -184,7 +184,7 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
 
   const useServerOrders = authMode === 'supabase';
   const [orderPage, setOrderPage] = useState(0);
-  const [serverOrders, setServerOrders] = useState<{key: string; rows: Order[]; more: boolean; error: boolean}>();
+  const [serverOrders, setServerOrders] = useState<{key: string; rows: Order[]; more: boolean; error: string | null}>();
   const [retryOrders, setRetryOrders] = useState(0);
   const filterKey = JSON.stringify([showDeletedOrders, statusFilter, verificationFilter, searchQuery.trim()]);
   const [pageFilterKey, setPageFilterKey] = useState(filterKey);
@@ -206,7 +206,12 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
         return;
       }
       cacheOrderPage(rows);
-      setServerOrders({key: orderKey, rows, more: (data?.length ?? 0) > 25, error: Boolean(error)});
+      setServerOrders({
+        key: orderKey,
+        rows,
+        more: (data?.length ?? 0) > 25,
+        error: error ? `${error.message}${error.code ? ` (${error.code})` : ''}` : null,
+      });
     }, 180);
     return () => { window.clearTimeout(timeout); controller.abort(); };
   }, [useServerOrders, activeSection, showDeletedOrders, statusFilter, verificationFilter, searchQuery, page, orderKey, cacheOrderPage, orders, retryOrders]);
@@ -616,9 +621,12 @@ export const AdminOrders: React.FC<AdminOrdersProps> = ({
            {useServerOrders && !currentServerOrders ? (
             <p role="status">Buyurtmalar yuklanmoqda…</p>
           ) : currentServerOrders?.error ? (
-            <Button onClick={() => { setServerOrders(undefined); setRetryOrders(value => value + 1); }}>
-              Buyurtmalarni qayta yuklash
-            </Button>
+            <div role="alert" className="rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-sm text-red-200 space-y-3">
+              <p>Buyurtmalarni yuklab bo‘lmadi: {currentServerOrders.error}</p>
+              <Button onClick={() => { setServerOrders(undefined); setRetryOrders(value => value + 1); }}>
+                Buyurtmalarni qayta yuklash
+              </Button>
+            </div>
           ) : visibleOrders.length > 0 ? (
             <>
               {/* Mobile Order Cards (< md) */}

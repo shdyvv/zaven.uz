@@ -1,0 +1,132 @@
+.github/workflows/deploy.yml:40: trailing whitespace.
+[32m+[m[32m      - name: Run regression tests[m[41m[m
+.github/workflows/deploy.yml:41: trailing whitespace.
+[32m+[m[32m        run: npm test[m[41m[m
+.github/workflows/deploy.yml:42: trailing whitespace.
+[32m+[m[41m[m
+.github/workflows/deploy.yml:52: trailing whitespace.
+[32m+[m[32m        env:[m[41m[m
+.github/workflows/deploy.yml:53: trailing whitespace.
+[32m+[m[32m          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}[m[41m[m
+.github/workflows/deploy.yml:54: trailing whitespace.
+[32m+[m[32m          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}[m[41m[m
+.github/workflows/deploy.yml:55: trailing whitespace.
+[32m+[m[32m          TELEGRAM_CUSTOMER_BOT_TOKEN: ${{ secrets.TELEGRAM_CUSTOMER_BOT_TOKEN }}[m[41m[m
+.github/workflows/deploy.yml:56: trailing whitespace.
+[32m+[m[32m          TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}[m[41m[m
+.github/workflows/deploy.yml:57: trailing whitespace.
+[32m+[m[32m          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}[m[41m[m
+.github/workflows/deploy.yml:60: trailing whitespace.
+[32m+[m[32m          for secret_name in SUPABASE_SERVICE_ROLE_KEY TELEGRAM_BOT_TOKEN TELEGRAM_CUSTOMER_BOT_TOKEN TELEGRAM_ADMIN_CHAT_ID TELEGRAM_WEBHOOK_SECRET; do[m[41m[m
+.github/workflows/deploy.yml:61: trailing whitespace.
+[32m+[m[32m            secret_value="${!secret_name}"[m[41m[m
+.github/workflows/deploy.yml:62: trailing whitespace.
+[32m+[m[32m            if [[ -n "$secret_value" ]] && grep -RFlq -- "$secret_value" dist/; then[m[41m[m
+.github/workflows/deploy.yml:63: trailing whitespace.
+[32m+[m[32m              echo "::error::A server-only value ($secret_name) was found in the client bundle."[m[41m[m
+.github/workflows/deploy.yml:64: trailing whitespace.
+[32m+[m[32m              exit 1[m[41m[m
+.github/workflows/deploy.yml:65: trailing whitespace.
+[32m+[m[32m            fi[m[41m[m
+.github/workflows/deploy.yml:66: trailing whitespace.
+[32m+[m[32m          done[m[41m[m
+index.html:23: trailing whitespace.
+[32m+[m[32m    <script src="https://telegram.org/js/telegram-web-app.js"></script>[m[41m[m
+src/components/admin/AdminTopbar.tsx:137: trailing whitespace.
+[32m+[m[32m              className="w-full h-10 pl-10 pr-8 rounded-xl border border-gray-300 bg-surface-subtle focus:bg-surface-input text-xs sm:text-sm text-gray-900 placeholder-[#4E6258] focus:border-brand-green focus:outline-none dark:bg-[#0D1915] dark:focus:bg-[#0D1915]"[m[41m[m
+src/components/layout/StoreLayout.tsx:23: trailing whitespace.
+[32m+[m[32m  let isRecoveryInSession = false;[m[41m[m
+src/components/layout/StoreLayout.tsx:24: trailing whitespace.
+[32m+[m[32m  try {[m[41m[m
+src/components/layout/StoreLayout.tsx:25: trailing whitespace.
+[32m+[m[32m    isRecoveryInSession =[m[41m[m
+src/components/layout/StoreLayout.tsx:26: trailing whitespace.
+[32m+[m[32m      window.sessionStorage.getItem('zaven_password_recovery_active') === '1';[m[41m[m
+src/components/layout/StoreLayout.tsx:27: trailing whitespace.
+[32m+[m[32m  } catch {[m[41m[m
+src/components/layout/StoreLayout.tsx:28: trailing whitespace.
+[32m+[m[32m    // The URL recovery marker remains available if browser storage is blocked.[m[41m[m
+src/components/layout/StoreLayout.tsx:29: trailing whitespace.
+[32m+[m[32m  }[m[41m[m
+src/components/layout/StoreLayout.tsx:33: trailing whitespace.
+[32m+[m[32m      'recovery' ||[m[41m[m
+src/components/layout/StoreLayout.tsx:34: trailing whitespace.
+[32m+[m[32m    isRecoveryInSession;[m[41m[m
+src/components/layout/StoreLayout.tsx:40: trailing whitespace.
+[32m+[m[32m    ? 'pb-[calc(6.75rem+env(safe-area-inset-bottom))]'[m[41m[m
+src/context/StoreContext.tsx:69: trailing whitespace.
+[32m+[m[32m  hasLoadedCatalogProducts: boolean;[m[41m[m
+src/context/StoreContext.tsx:72: trailing whitespace.
+[32m+[m[32m  hasVerifiedAuthSession: boolean;[m[41m[m
+src/context/StoreContext.tsx:73: trailing whitespace.
+[32m+[m[32m  customerAuthError: string | null;[m[41m[m
+src/context/StoreContext.tsx:74: trailing whitespace.
+[32m+[m[32m  customerProfileSyncError: string | null;[m[41m[m
+src/context/StoreContext.tsx:75: trailing whitespace.
+[32m+[m[32m  clearCustomerAuthError: () => void;[m[41m[m
+src/context/StoreContext.tsx:76: trailing whitespace.
+[32m+[m[32m  retryCustomerProfileSync: () => Promise<StoreSaveResult>;[m[41m[m
+src/context/StoreContext.tsx:78: trailing whitespace.
+[32m+[m[32m  isResolvingCartProducts: boolean;[m[41m[m
+src/context/StoreContext.tsx:98: trailing whitespace.
+[32m+[m[32m  syncVerifiedCustomerFromAuthUser: (user: SupabaseUser) => Promise<StoreSaveResult>;[m[41m[m
+src/context/StoreContext.tsx:321: trailing whitespace.
+[32m+[m[32mconst capCartItemsToLoadedStock = ([m[41m[m
+src/context/StoreContext.tsx:322: trailing whitespace.
+[32m+[m[32m  items: CartItem[],[m[41m[m
+src/context/StoreContext.tsx:323: trailing whitespace.
+[32m+[m[32m  catalog: Product[][m[41m[m
+src/context/StoreContext.tsx:324: trailing whitespace.
+[32m+[m[32m): CartItem[] => {[m[41m[m
+src/context/StoreContext.tsx:325: trailing whitespace.
+[32m+[m[32m  if (catalog.length === 0) return items;[m[41m[m
+src/context/StoreContext.tsx:326: trailing whitespace.
+[32m+[m[32m  const byId = new Map(catalog.map((product) => [product.id, product]));[m[41m[m
+src/context/StoreContext.tsx:327: trailing whitespace.
+[32m+[m[32m  let changed = false;[m[41m[m
+src/context/StoreContext.tsx:328: trailing whitespace.
+[32m+[m[32m  const next = items.map((item) => {[m[41m[m
+src/context/StoreContext.tsx:329: trailing whitespace.
+[32m+[m[32m    const product = byId.get(item.productId);[m[41m[m
+src/context/StoreContext.tsx:330: trailing whitespace.
+[32m+[m[32m    if (!product || product.stock <= 0) return item;[m[41m[m
+src/context/StoreContext.tsx:331: trailing whitespace.
+[32m+[m[32m    const quantity = Math.min(product.stock, item.quantity);[m[41m[m
+src/context/StoreContext.tsx:332: trailing whitespace.
+[32m+[m[32m    if (quantity === item.quantity) return item;[m[41m[m
+src/context/StoreContext.tsx:333: trailing whitespace.
+[32m+[m[32m    changed = true;[m[41m[m
+src/context/StoreContext.tsx:334: trailing whitespace.
+[32m+[m[32m    return { ...item, quantity };[m[41m[m
+src/context/StoreContext.tsx:335: trailing whitespace.
+[32m+[m[32m  });[m[41m[m
+src/context/StoreContext.tsx:336: trailing whitespace.
+[32m+[m[32m  return changed ? next : items;[m[41m[m
+src/context/StoreContext.tsx:337: trailing whitespace.
+[32m+[m[32m};[m[41m[m
+src/context/StoreContext.tsx:338: trailing whitespace.
+[32m+[m[41m[m
+src/context/StoreContext.tsx:339: trailing whitespace.
+[32m+[m[32mconst clearGuestCartStorageKey = (guestKey: string): boolean => {[m[41m[m
+src/context/StoreContext.tsx:340: trailing whitespace.
+[32m+[m[32m  try {[m[41m[m
+src/context/StoreContext.tsx:341: trailing whitespace.
+[32m+[m[32m    localStorage.removeItem(guestKey);[m[41m[m
+src/context/StoreContext.tsx:342: trailing whitespace.
+[32m+[m[32m    return true;[m[41m[m
+src/context/StoreContext.tsx:343: trailing whitespace.
+[32m+[m[32m  } catch {[m[41m[m
+src/context/StoreContext.tsx:344: trailing whitespace.
+[32m+[m[32m    return saveCartForKey(guestKey, []);[m[41m[m
+src/context/StoreContext.tsx:345: trailing whitespace.
+[32m+[m[32m  }[m[41m[m
+src/context/StoreContext.tsx:346: trailing whitespace.
+[32m+[m[32m};[m[41m[m
+src/context/StoreContext.tsx:347: trailing whitespace.
+[32m+[m[41m[m
+src/context/StoreContext.tsx:724: trailing whitespace.
+[32m+[m[32m  const [hasVerifiedAuthSession, setHasVerifiedAuthSession] =[m[41m[m
+src/context/StoreContext.tsx:725: trailing whitespace.
+[32m+[m[32m    useState<boolean>(false);[m[41m[m
+src/context/StoreContext.tsx:726: trailing whitespace.
+[32m+[m[32m  const [customerAuthError, setCustomerAuthError] = us

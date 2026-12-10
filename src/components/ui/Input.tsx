@@ -150,13 +150,13 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             }}
             onChange={handleInternalChange}
             onBlur={handleInternalBlur}
-            className={`w-full min-h-[42px] rounded-xl border bg-white dark:bg-[#0D1915] px-3.5 py-2 text-xs sm:text-sm text-gray-900 dark:text-gray-100 placeholder-gray-400 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D54] ${
+            className={`w-full min-h-[42px] rounded-xl border bg-surface-input dark:bg-[#0D1915] px-3.5 py-2 text-xs sm:text-sm text-gray-900 dark:text-gray-100 placeholder-[#4E6258] dark:placeholder-[#64748B] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D54] ${
               leftIcon ? 'pl-10' : ''
             } ${rightElement ? 'pr-10' : ''} ${
               error
                 ? 'border-red-400 focus:border-red-500'
                 : 'border-gray-300 dark:border-[#2F5246] focus:border-brand-green dark:focus:border-[#C89D54]'
-            } disabled:bg-gray-100 dark:disabled:bg-[#162621] disabled:text-gray-500 ${className}`}
+            } disabled:bg-[#E1EAE4] dark:disabled:bg-[#162621] disabled:text-[#4E6258] ${className}`}
             {...props}
           />
 
@@ -390,7 +390,7 @@ export const Select = React.forwardRef<HTMLButtonElement, SelectProps>(
           aria-activedescendant={activeOptionId}
           onClick={() => (isOpen ? setIsOpen(false) : updatePlacementAndOpen())}
           onKeyDown={handleTriggerKeyDown}
-          className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border text-left text-xs sm:text-sm font-semibold transition-all flex items-center justify-between gap-2 bg-white dark:bg-[#0D1915] text-gray-900 dark:text-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D54] ${
+          className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border text-left text-xs sm:text-sm font-semibold transition-all flex items-center justify-between gap-2 bg-surface-input dark:bg-[#0D1915] text-gray-900 dark:text-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D54] ${
             isOpen
               ? 'border-[#C89D54] ring-2 ring-[#C89D54]/25'
               : error
@@ -588,7 +588,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
         onChange={handleChange}
         onBlur={handleBlur}
         placeholder={placeholder}
-        className={`w-full min-h-[42px] rounded-xl border bg-white dark:bg-[#0D1915] px-3.5 py-2 text-xs sm:text-sm font-mono font-bold text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D54] ${
+        className={`w-full min-h-[42px] rounded-xl border bg-surface-input dark:bg-[#0D1915] px-3.5 py-2 text-xs sm:text-sm font-mono font-bold text-gray-900 dark:text-gray-100 placeholder-[#4E6258] dark:placeholder-[#64748B] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D54] ${
           error
             ? 'border-red-400 focus:border-red-500'
             : 'border-gray-300 dark:border-[#2F5246] focus:border-brand-green dark:focus:border-[#C89D54]'

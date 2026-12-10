@@ -5,32 +5,26 @@ import { StoreHeader } from './StoreHeader';
 import { StoreFooter } from './StoreFooter';
 import { useStore } from '../../context/StoreContext';
 import { useThemeLanguage } from '../../context/ThemeLanguageContext';
+import { isTelegramMiniApp } from '../../lib/telegram';
 
 interface StoreLayoutProps {
   children: React.ReactNode;
 }
 
 export const StoreLayout: React.FC<StoreLayoutProps> = ({ children }) => {
-  const { cart, currentCustomer } = useStore();
+  const { cart } = useStore();
   const { t } = useThemeLanguage();
   const location = useLocation();
+  const isMiniApp = isTelegramMiniApp();
 
   const cartItemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   // Full informational footer is rendered strictly on the homepage ('/')
   const isHomePage = location.pathname === '/';
   const isCheckoutPage = location.pathname.startsWith('/checkout');
-  const isRecoveryPage =
-    new URLSearchParams(location.search).get('type') === 'recovery' ||
-    new URLSearchParams(location.hash.replace(/^#/, '')).get('type') ===
-      'recovery';
-  const isAuthenticationPage =
-    location.pathname === '/account' &&
-    (!currentCustomer?.emailVerified || isRecoveryPage);
-  const showMobileBottomNav = !isAuthenticationPage;
-  const mobileBottomNavPadding = showMobileBottomNav
-    ? 'pb-[calc(5.25rem+env(safe-area-inset-bottom))]'
-    : 'pb-[max(1.5rem,env(safe-area-inset-bottom))]';
+  // Cabinet stays accessible in customer navigation for both Telegram users and web guests.
+  const showMobileBottomNav = true;
+  const mobileBottomNavPadding = 'pb-[calc(6.75rem+env(safe-area-inset-bottom))]';
 
   return (
     <div
@@ -38,7 +32,7 @@ export const StoreLayout: React.FC<StoreLayoutProps> = ({ children }) => {
     >
       <StoreHeader />
 
-      <main className={`flex-1 bg-transparent ${isCheckoutPage ? 'min-w-0' : ''}`}>
+      <main className={`flex-1 bg-transparent ${isCheckoutPage ? 'min-w-0' : ''} ${isMiniApp ? 'telegram-miniapp-content' : ''}`}>
         {children}
       </main>
 

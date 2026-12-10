@@ -1,33 +1,27 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   User,
   Phone,
   MapPin,
   Package,
-  LogOut,
   Plus,
   Edit3,
   Trash2,
   CheckCircle2,
-  KeyRound,
-  ShieldCheck,
-  Info,
   RotateCcw,
-  Mail,
   ChevronRight,
-  ArrowLeft,
   Clock,
   CreditCard,
   Send,
   RefreshCw,
   AlertCircle,
-  Eye,
-  EyeOff,
+  ExternalLink,
+  ShoppingBag,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { useThemeLanguage } from '../../context/ThemeLanguageContext';
-import { isSupabaseConfigured, supabase } from '../../lib/supabase';
+import { getPublicTelegramBotUrl, isTelegramMiniApp } from '../../lib/telegram';
 import { CustomerAddress, Order, OrderStatus } from '../../types';
 import {
   formatUZS,
@@ -50,26 +44,12 @@ import {
 import { UZBEKISTAN_REGIONS } from '../../utils/uzbekistanLocations';
 
 type AccountTab = 'orders' | 'addresses';
-type AuthMode = 'signin' | 'signup' | 'reset' | 'verify_pending' | 'update_password';
-const PASSWORD_RECOVERY_SESSION_KEY = 'zaven_password_recovery_active';
 
-const isPasswordRecoveryActive = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  const queryType = new URLSearchParams(window.location.search).get('type');
-  const hashType = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('type');
-  if (queryType === 'recovery' || hashType === 'recovery') {
-    try {
-      window.sessionStorage.setItem(PASSWORD_RECOVERY_SESSION_KEY, '1');
-    } catch {
-      // Keep relying on the recovery URL if browser storage is unavailable.
-    }
-    return true;
-  }
-  try {
-    return window.sessionStorage.getItem(PASSWORD_RECOVERY_SESSION_KEY) === '1';
-  } catch {
-    return false;
-  }
+const getPublicTelegramProfileUrl = (username?: string): string | null => {
+  if (!username) return null;
+  const clean = username.trim().replace(/^@+/, '');
+  if (!/^[A-Za-z0-9_]{5,32}$/.test(clean)) return null;
+  return `https://t.me/${clean}`;
 };
 
 const ORDER_STATUS_META: Record<
@@ -114,82 +94,44 @@ const ORDER_STATUS_META: Record<
   },
 };
 
-const getFriendlyAuthError = (
-  error: unknown,
-  fallback: string,
-  rateLimitMessage = fallback
-): string => {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  if (/email rate limit exceeded|over_email_send_rate_limit|too many requests/i.test(message)) {
-    return rateLimitMessage;
-  }
-  if (/failed to fetch|networkerror|load failed|request cannot be|fetch.*window/i.test(message)) {
-    return fallback;
-  }
-  return message || fallback;
-};
-
 export const AccountPage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const safeRedirectPath =
-    searchParams.get('redirect') === '/checkout' ? '/checkout' : '';
   const {
     currentCustomer,
     isCustomerAuthRestoring,
     customerAuthRestoreFailed,
+    customerAuthError,
+    customerProfileSyncError,
+    clearCustomerAuthError,
     orders,
     products,
     storeSettings,
-    syncVerifiedCustomerFromAuthUser,
-    signOutCustomer,
+    retryTelegramMiniAppAuth,
     updateCustomerProfile,
-    updateCustomerPassword,
     addToCart,
-    addToast,
   } = useStore();
   const { t } = useThemeLanguage();
 
-  const [activeTab, setActiveTab] = useState<AccountTab>('orders');
-  const [authMode, setAuthMode] = useState<AuthMode>(() =>
-    isPasswordRecoveryActive() ? 'update_password' : 'signin'
+  const inTelegramMiniApp = isTelegramMiniApp();
+  const isVerifiedTelegramCustomer = Boolean(currentCustomer?.telegramVerified);
+  const telegramBotUrl = useMemo(() => {
+    const configured = getPublicTelegramBotUrl();
+    if (configured) return configured;
+    const handle = (storeSettings.supportTelegram || '').trim().replace(/^@+/, '');
+    return handle ? `https://t.me/${handle}` : '';
+  }, [storeSettings.supportTelegram]);
+  const telegramProfileUrl = useMemo(
+    () => getPublicTelegramProfileUrl(currentCustomer?.telegramUsername),
+    [currentCustomer?.telegramUsername]
   );
-  const [isPasswordRecovery, setIsPasswordRecovery] = useState(isPasswordRecoveryActive);
 
-  // Email Auth Form State
-  const [authEmail, setAuthEmail] = useState<string>('');
-  const [authPassword, setAuthPassword] = useState<string>('');
-  const [authNewPassword, setAuthNewPassword] = useState<string>('');
-  const [showPassword, setShowPassword] = useState<boolean>(false);
-  const [authFullName, setAuthFullName] = useState<string>('');
-  const [authPhone, setAuthPhone] = useState<string>('+998 ');
-  const [pendingEmail, setPendingEmail] = useState<string>('');
-
-  const [isAuthSubmitting, setIsAuthSubmitting] = useState<boolean>(false);
-  const [authError, setAuthError] = useState<string>('');
-  const [authFeedback, setAuthFeedback] = useState<string>('');
-
-  const clearRecoveryState = () => {
-    setIsPasswordRecovery(false);
-    try {
-      window.sessionStorage.removeItem(PASSWORD_RECOVERY_SESSION_KEY);
-      window.localStorage.removeItem('zaven_password_recovery_pending');
-    } catch {
-      // Continue even if browser storage is unavailable.
-    }
-    const cleanRecoveryUrl = new URL(window.location.href);
-    cleanRecoveryUrl.searchParams.delete('type');
-    cleanRecoveryUrl.searchParams.delete('code');
-    cleanRecoveryUrl.hash = '';
-    window.history.replaceState({}, document.title, `${cleanRecoveryUrl.pathname}${cleanRecoveryUrl.search}`);
-  };
+  const [activeTab, setActiveTab] = useState<AccountTab>('orders');
+  const [isRetryingTelegram, setIsRetryingTelegram] = useState(false);
 
   // Profile Edit State
   const [profileName, setProfileName] = useState<string>('');
   const [profilePhone, setProfilePhone] = useState<string>('');
   const [profileTelegram, setProfileTelegram] = useState<string>('');
-  const [profileNewPassword, setProfileNewPassword] = useState('');
-  const [profileConfirmPassword, setProfileConfirmPassword] = useState('');
   const [isProfileEditorOpen, setIsProfileEditorOpen] = useState(false);
   const [profileError, setProfileError] = useState<string>('');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
@@ -208,6 +150,9 @@ export const AccountPage: React.FC = () => {
   } | null>(null);
   const [isAddressMapOpen, setIsAddressMapOpen] = useState(false);
   const [addrDefault, setAddrDefault] = useState<boolean>(false);
+  const [addressActionError, setAddressActionError] = useState('');
+  const [isSavingAddress, setIsSavingAddress] = useState(false);
+  const [deletingAddressId, setDeletingAddressId] = useState<string | null>(null);
 
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
@@ -215,42 +160,6 @@ export const AccountPage: React.FC = () => {
     () => storeSettings.delivery.regions.filter((r) => r.isEnabled),
     [storeSettings.delivery.regions]
   );
-
-  // Detect PASSWORD_RECOVERY event or unconfirmed session on mount
-  useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        try {
-          window.sessionStorage.setItem(PASSWORD_RECOVERY_SESSION_KEY, '1');
-        } catch {
-          // The auth event still lets this page render the recovery form.
-        }
-        setIsPasswordRecovery(true);
-        setAuthError('');
-        setAuthFeedback('');
-        setAuthMode('update_password');
-      } else if (
-        (event === 'SIGNED_IN' || event === 'USER_UPDATED') &&
-        session?.user
-      ) {
-        if (isPasswordRecoveryActive()) {
-          setIsPasswordRecovery(true);
-          setAuthMode('update_password');
-          return;
-        }
-        if (!session.user.email_confirmed_at) {
-          setPendingEmail(session.user.email || '');
-          setAuthMode('verify_pending');
-        }
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [syncVerifiedCustomerFromAuthUser]);
 
   useEffect(() => {
     if (currentCustomer) {
@@ -260,28 +169,13 @@ export const AccountPage: React.FC = () => {
     }
   }, [currentCustomer]);
 
-  useEffect(() => {
-    if (!isPasswordRecovery && currentCustomer?.emailVerified && safeRedirectPath) {
-      navigate(safeRedirectPath, { replace: true });
-    }
-  }, [currentCustomer, navigate, safeRedirectPath, isPasswordRecovery]);
-
-  // Match orders by customerId, verified email, or phone so existing orders are never detached
   const customerOrders = useMemo(() => {
     if (!currentCustomer) return [];
     const cleanCustomerPhone = currentCustomer.phone.replace(/\D/g, '');
-    const cleanCustomerEmail = currentCustomer.email?.trim().toLowerCase();
 
     return orders
       .filter((o) => {
         if (o.customerId && o.customerId === currentCustomer.id) return true;
-        if (
-          cleanCustomerEmail &&
-          o.customerEmail &&
-          o.customerEmail.trim().toLowerCase() === cleanCustomerEmail
-        ) {
-          return true;
-        }
         if (
           cleanCustomerPhone.length >= 9 &&
           o.customerPhone.replace(/\D/g, '') === cleanCustomerPhone
@@ -308,10 +202,55 @@ export const AccountPage: React.FC = () => {
     }
   }, [orders, selectedOrder]);
 
-  if (isCustomerAuthRestoring && !isPasswordRecovery) {
+  useEffect(() => {
+    if (!inTelegramMiniApp || isCustomerAuthRestoring) {
+      return;
+    }
+    const needsRefresh =
+      !isVerifiedTelegramCustomer || !String(currentCustomer?.phone || '').trim();
+    if (!needsRefresh) return;
+
+    let requestInFlight = false;
+    let lastAttemptAt = 0;
+    const recheckOnReturn = () => {
+      if (
+        document.visibilityState !== 'visible' ||
+        requestInFlight ||
+        Date.now() - lastAttemptAt < 1500
+      ) {
+        return;
+      }
+
+      requestInFlight = true;
+      lastAttemptAt = Date.now();
+      void retryTelegramMiniAppAuth()
+        .catch(() => undefined)
+        .finally(() => {
+          requestInFlight = false;
+        });
+    };
+
+    window.addEventListener('focus', recheckOnReturn);
+    document.addEventListener('visibilitychange', recheckOnReturn);
+    return () => {
+      window.removeEventListener('focus', recheckOnReturn);
+      document.removeEventListener('visibilitychange', recheckOnReturn);
+    };
+  }, [
+    inTelegramMiniApp,
+    isVerifiedTelegramCustomer,
+    isCustomerAuthRestoring,
+    currentCustomer?.phone,
+    retryTelegramMiniAppAuth,
+  ]);
+
+  if (isCustomerAuthRestoring) {
     return (
       <div className="zaven-page-container flex min-h-56 items-center justify-center py-10">
-        <div role="status" className="flex items-center gap-2 text-sm font-semibold text-gray-600 dark:text-gray-300">
+        <div
+          role="status"
+          className="flex items-center gap-2 text-sm font-semibold text-gray-600 dark:text-gray-300"
+        >
           <RefreshCw className="h-4 w-4 animate-spin" />
           {t('account.restoringSession')}
         </div>
@@ -319,299 +258,24 @@ export const AccountPage: React.FC = () => {
     );
   }
 
-  // ===========================================================================
-  // 1. EMAIL SIGN-IN HANDLER (Requires email_confirmed_at before treating as verified)
-  // ===========================================================================
-  const handleEmailSignIn = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthFeedback('');
-
-    const cleanEmail = authEmail.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setAuthError(t('account.emailLabel'));
-      return;
-    }
-    if (authPassword.length < 6) {
-      setAuthError(t('account.passwordLabel'));
-      return;
-    }
-
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthError(t('account.unconfiguredNoticeDesc'));
-      return;
-    }
-
-    setIsAuthSubmitting(true);
+  const handleRetryTelegram = async () => {
+    setIsRetryingTelegram(true);
+    clearCustomerAuthError();
     try {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password: authPassword,
-      });
-
-      if (error) {
-        if (error.message.toLowerCase().includes('email not confirmed')) {
-          setPendingEmail(cleanEmail);
-          setAuthMode('verify_pending');
-          setAuthFeedback(t('account.notVerifiedYet'));
-          return;
-        }
-        setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-        return;
-      }
-
-      if (data.user) {
-        if (!data.user.email_confirmed_at) {
-          setPendingEmail(cleanEmail);
-          setAuthMode('verify_pending');
-          setAuthFeedback(t('account.notVerifiedYet'));
-          return;
-        }
-        await syncVerifiedCustomerFromAuthUser(data.user);
-        addToast({
-          type: 'success',
-          title: t('header.welcome'),
-          description: data.user.email,
-        });
-      }
-    } catch (error) {
-      setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
+      await retryTelegramMiniAppAuth();
     } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
-
-  // ===========================================================================
-  // 2. EMAIL SIGN-UP HANDLER (Sends confirmation link; requires verification)
-  // ===========================================================================
-  const handleEmailSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthFeedback('');
-
-    const cleanEmail = authEmail.trim().toLowerCase();
-    if (authFullName.trim().length < 2) {
-      setAuthError(t('cart.fullName'));
-      return;
-    }
-    if (!isValidUzbekPhone(authPhone)) {
-      setAuthError('+998 XX XXX-XX-XX');
-      return;
-    }
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setAuthError(t('account.emailLabel'));
-      return;
-    }
-    if (authPassword.length < 6) {
-      setAuthError(t('account.passwordLabel'));
-      return;
-    }
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthError(t('account.unconfiguredNoticeDesc'));
-      return;
-    }
-
-    setIsAuthSubmitting(true);
-    try {
-      const { data, error } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: authPassword,
-        options: {
-          emailRedirectTo: `${window.location.origin}/account${
-            safeRedirectPath
-              ? `?redirect=${encodeURIComponent(safeRedirectPath)}`
-              : ''
-          }`,
-          data: {
-            full_name: authFullName.trim(),
-            phone: authPhone.trim(),
-          },
-        },
-      });
-
-      if (error) {
-        setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-        return;
-      }
-
-      // Always require email confirmation before treating the account as verified
-      if (data.user && data.user.email_confirmed_at) {
-        await syncVerifiedCustomerFromAuthUser(data.user);
-      } else {
-        setPendingEmail(cleanEmail);
-        setAuthMode('verify_pending');
-      }
-    } catch (error) {
-      setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-    } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
-
-  // ===========================================================================
-  // 3. RESEND CONFIRMATION EMAIL & CHECK VERIFICATION STATUS
-  // ===========================================================================
-  const handleResendConfirmationEmail = async () => {
-    setAuthError('');
-    setAuthFeedback('');
-
-    const targetEmail = (pendingEmail || authEmail).trim().toLowerCase();
-    if (!targetEmail || !isSupabaseConfigured || !supabase) return;
-
-    setIsAuthSubmitting(true);
-    try {
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email: targetEmail,
-        options: {
-          emailRedirectTo: `${window.location.origin}/account${
-            safeRedirectPath
-              ? `?redirect=${encodeURIComponent(safeRedirectPath)}`
-              : ''
-          }`,
-        },
-      });
-
-      if (error) {
-        setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-        return;
-      }
-
-      setAuthFeedback(t('account.resendSuccess'));
-      addToast({
-        type: 'success',
-        title: t('account.resendSuccess'),
-      });
-    } catch (error) {
-      setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-    } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
-
-  const handleCheckVerificationStatus = async () => {
-    setAuthError('');
-    setAuthFeedback('');
-    if (!isSupabaseConfigured || !supabase) return;
-
-    setIsAuthSubmitting(true);
-    try {
-      const { data, error } = await supabase.auth.getUser();
-      if (error || !data.user) {
-        setAuthMode('signin');
-        setAuthFeedback(
-          t('account.signInAfterVerification')
-        );
-        return;
-      }
-
-      if (data.user.email_confirmed_at) {
-        await syncVerifiedCustomerFromAuthUser(data.user);
-        addToast({
-          type: 'success',
-          title: t('account.verifiedBadge'),
-          description: data.user.email,
-        });
-      } else {
-        setAuthError(t('account.notVerifiedYet'));
-      }
-    } catch (error) {
-      setAuthError(
-        getFriendlyAuthError(
-          error,
-          t('account.connectionError'),
-          t('account.emailRateLimit')
-        )
-      );
-    } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
-
-  // ===========================================================================
-  // 4. PASSWORD RESET REQUEST & PASSWORD UPDATE
-  // ===========================================================================
-  const handleSendPasswordReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthFeedback('');
-
-    const cleanEmail = authEmail.trim().toLowerCase();
-    if (!cleanEmail || !cleanEmail.includes('@')) {
-      setAuthError(t('account.emailLabel'));
-      return;
-    }
-
-    if (!isSupabaseConfigured || !supabase) {
-      setAuthError(t('account.unconfiguredNoticeDesc'));
-      return;
-    }
-
-    setIsAuthSubmitting(true);
-    try {
-      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
-        redirectTo: `${window.location.origin}/account?type=recovery`,
-      });
-
-      if (error) {
-        setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-        return;
-      }
-
-      setAuthFeedback(t('account.resetSentSuccess'));
-      addToast({
-        type: 'info',
-        title: t('account.resetSentSuccess'),
-      });
-    } catch (error) {
-      setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-    } finally {
-      setIsAuthSubmitting(false);
-    }
-  };
-
-  const handleUpdatePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    setAuthFeedback('');
-
-    if (authNewPassword.length < 6) {
-      setAuthError(t('account.newPasswordLabel'));
-      return;
-    }
-
-    if (!isSupabaseConfigured || !supabase) return;
-
-    setIsAuthSubmitting(true);
-    try {
-      const { data, error } = await supabase.auth.updateUser({
-        password: authNewPassword,
-      });
-
-      if (error) {
-        setAuthError(getFriendlyAuthError(error, t('account.connectionError'), t('account.emailRateLimit')));
-        return;
-      }
-
-      clearRecoveryState();
-      if (data.user && data.user.email_confirmed_at) {
-        await syncVerifiedCustomerFromAuthUser(data.user);
-      }
-
-      addToast({
-        type: 'success',
-        title: t('account.passwordUpdatedSuccess'),
-      });
-      setAuthNewPassword('');
-      setAuthMode('signin');
-    } finally {
-      setIsAuthSubmitting(false);
+      setIsRetryingTelegram(false);
     }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileError('');
+
+    if (isVerifiedTelegramCustomer) {
+      setProfileError('Telegram profil maʼlumotlarini kabinetdan tahrirlab bo‘lmaydi.');
+      return;
+    }
 
     if (profileName.trim().length < 2) {
       setProfileError(t('cart.fullName'));
@@ -625,51 +289,38 @@ export const AccountPage: React.FC = () => {
       setProfileError(t('cart.telegramInvalidError'));
       return;
     }
-    if (
-      profileNewPassword &&
-      profileNewPassword.length < 8
-    ) {
-      setProfileError('Yangi parol kamida 8 ta belgidan iborat boʻlishi kerak.');
-      return;
-    }
-    if (profileNewPassword !== profileConfirmPassword) {
-      setProfileError('Yangi parollar mos kelmadi.');
-      return;
-    }
 
     setIsSavingProfile(true);
     setProfileSaved(false);
     try {
-      const profileResult = await updateCustomerProfile({
-        fullName: profileName.trim(),
-        phone: profilePhone.trim(),
-        telegramUsername: normalizeTelegramUsername(profileTelegram),
-      }, { suppressSuccessToast: Boolean(profileNewPassword) });
+      const profileResult = await updateCustomerProfile(
+        {
+          fullName: profileName.trim(),
+          phone: profilePhone.trim(),
+          telegramUsername: normalizeTelegramUsername(profileTelegram),
+        },
+        { suppressSuccessToast: true }
+      );
       if (!profileResult.ok) {
-        setProfileError(profileResult.error || 'Profilni saqlab boʻlmadi. Qayta urinib koʻring.');
+        setProfileError(
+          profileResult.error || 'Profilni saqlab boʻlmadi. Qayta urinib koʻring.'
+        );
         return;
       }
 
-      if (profileNewPassword) {
-        const passwordResult = await updateCustomerPassword(profileNewPassword);
-        if (!passwordResult.ok) {
-          setProfileError(passwordResult.error || 'Parolni yangilab boʻlmadi. Qayta urinib koʻring.');
-          return;
-        }
-      }
-
-      setProfileNewPassword('');
-      setProfileConfirmPassword('');
       setProfileSaved(true);
       setIsProfileEditorOpen(false);
     } catch {
-      setProfileError('Profilni saqlashda xatolik yuz berdi. Maʼlumotlar oynada qoldi; qayta urinib koʻring.');
+      setProfileError(
+        'Profilni saqlashda xatolik yuz berdi. Maʼlumotlar oynada qoldi; qayta urinib koʻring.'
+      );
     } finally {
       setIsSavingProfile(false);
     }
   };
 
   const handleOpenAddressModal = (address?: CustomerAddress) => {
+    setAddressActionError('');
     if (address) {
       setEditingAddressId(address.id);
       setAddrTitle(address.title);
@@ -692,9 +343,18 @@ export const AccountPage: React.FC = () => {
     setIsAddressModalOpen(true);
   };
 
-  const handleSaveAddress = (e: React.FormEvent) => {
+  const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentCustomer || !addrTitle.trim() || !addrLine.trim()) return;
+    setAddressActionError('');
+    if (isSavingAddress) return;
+    if (!currentCustomer) {
+      setAddressActionError('Manzilni saqlash uchun Telegram orqali kiring.');
+      return;
+    }
+    if (!addrTitle.trim() || !addrLine.trim()) {
+      setAddressActionError('Manzil nomi va ko‘cha/uy manzilini kiriting.');
+      return;
+    }
 
     const existingList = currentCustomer.addresses || [];
     let updatedAddresses: CustomerAddress[];
@@ -733,9 +393,27 @@ export const AccountPage: React.FC = () => {
         : [...existingList, newAddress];
     }
 
-    updateCustomerProfile({ addresses: updatedAddresses });
-    setIsAddressModalOpen(false);
-    setIsAddressMapOpen(false);
+    setIsSavingAddress(true);
+    try {
+      const result = await updateCustomerProfile(
+        { addresses: updatedAddresses },
+        { suppressSuccessToast: true }
+      );
+      if (!result.ok) {
+        setAddressActionError(
+          result.error || 'Manzil saqlanmadi. Qayta urinib ko‘ring.'
+        );
+        return;
+      }
+      setIsAddressModalOpen(false);
+      setIsAddressMapOpen(false);
+    } catch {
+      setAddressActionError(
+        'Manzil saqlanmadi. Internetni tekshirib, qayta urinib ko‘ring.'
+      );
+    } finally {
+      setIsSavingAddress(false);
+    }
   };
 
   const handleAddressMapConfirm = ({
@@ -751,12 +429,36 @@ export const AccountPage: React.FC = () => {
     setIsAddressMapOpen(false);
   };
 
-  const handleDeleteAddress = (addressId: string) => {
-    if (!currentCustomer) return;
-    const remaining = currentCustomer.addresses.filter(
-      (a) => a.id !== addressId
-    );
-    updateCustomerProfile({ addresses: remaining });
+  const handleDeleteAddress = async (addressId: string) => {
+    if (!currentCustomer || deletingAddressId) return;
+    setAddressActionError('');
+    setDeletingAddressId(addressId);
+    try {
+      const remaining = currentCustomer.addresses.filter(
+        (a) => a.id !== addressId
+      );
+      if (
+        currentCustomer.addresses.find((a) => a.id === addressId)?.isDefault &&
+        remaining.length > 0
+      ) {
+        remaining[0] = { ...remaining[0], isDefault: true };
+      }
+      const result = await updateCustomerProfile(
+        { addresses: remaining },
+        { suppressSuccessToast: true }
+      );
+      if (!result.ok) {
+        setAddressActionError(
+          result.error || 'Manzil o‘chirilmadi. Qayta urinib ko‘ring.'
+        );
+      }
+    } catch {
+      setAddressActionError(
+        'Manzil o‘chirilmadi. Internetni tekshirib, qayta urinib ko‘ring.'
+      );
+    } finally {
+      setDeletingAddressId(null);
+    }
   };
 
   const handleReorder = (order: Order) => {
@@ -775,414 +477,95 @@ export const AccountPage: React.FC = () => {
   };
 
   // ===========================================================================
-  // UNAUTHENTICATED OR UNVERIFIED VIEW: EMAIL SIGN-IN / SIGN-UP / VERIFY / RESET
+  // GUEST / UNVERIFIED CABINET VIEW (No email/password UI)
   // ===========================================================================
-  if (isPasswordRecovery || !currentCustomer || !currentCustomer.emailVerified) {
+  if (!isVerifiedTelegramCustomer || !currentCustomer) {
     return (
       <div className="zaven-page-container py-6 sm:py-12">
-        <div className="max-w-xl mx-auto bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] overflow-hidden shadow-card">
-          {/* Top Header */}
-          <div className="space-y-2 bg-[#0F3D2E] px-4 py-3.5 text-white sm:px-6 sm:py-4">
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.history.state?.idx > 0) navigate(-1);
-                  else navigate('/', { replace: true });
-                }}
-                className="-ml-2 inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-emerald-100 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-              >
-                <ArrowLeft size={16} aria-hidden="true" />
-                {t('account.goBack')}
-              </button>
+        <div className="mx-auto max-w-xl overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-card dark:border-[#28453B] dark:bg-[#12211C]">
+          <div className="space-y-2 bg-[#0F3D2E] px-4 py-5 text-white sm:px-6">
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#C89D54]/20 px-3 py-1 text-[11px] font-extrabold text-[#F3D79B]">
+              <Send className="h-3.5 w-3.5" />
+              <span>ZAVEN Telegram Mini App</span>
             </div>
-            <h1 className="text-xl font-bold leading-tight text-white sm:text-2xl">
-              {authMode === 'signup'
-                ? t('account.signUpTitle')
-                : authMode === 'reset'
-                ? t('account.resetTitle')
-                : authMode === 'verify_pending'
-                ? t('account.verifyPendingTitle')
-                : authMode === 'update_password'
-                ? t('account.updatePasswordTitle')
-                : t('account.signInTitle')}
+            <h1 className="text-xl font-extrabold leading-tight text-white sm:text-2xl">
+              {inTelegramMiniApp
+                ? 'Telegram sessiyasini tasdiqlash'
+                : 'Kabinet Telegram orqali ochiladi'}
             </h1>
-            {(authMode === 'signup' || authMode === 'reset' || (authMode === 'signin' && !safeRedirectPath)) && (
-              <p className="text-xs text-emerald-100/90 leading-relaxed">
-                {authMode === 'signup'
-                  ? t('account.signUpSub')
-                  : authMode === 'reset'
-                  ? t('account.resetSub')
-                  : t('account.signInSub')}
-              </p>
-            )}
+            <p className="text-xs leading-relaxed text-emerald-100/90 sm:text-sm">
+              {inTelegramMiniApp
+                ? 'Botda telefon raqamingizni ulashganingizdan keyin kabinet avtomatik ochiladi. Xatolik ko‘rinsa, qayta urinib ko‘ring.'
+                : 'Brauzerda mahsulotlarni koʻrishingiz va savatga qoʻshishingiz mumkin. Buyurtmalar tarixi, saqlangan manzillar va xaridni rasmiylashtirish uchun ZAVEN ilovasini Telegramda oching.'}
+            </p>
           </div>
 
-          <div className={"space-y-4 p-4 sm:p-6"}>
-            {safeRedirectPath && authMode !== 'verify_pending' && (
-              <div className="flex items-start gap-2 rounded-lg bg-brand-green-light/70 px-3 py-2 text-xs font-medium leading-normal text-brand-green dark:bg-[#162923] dark:text-emerald-200">
-                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{t('account.checkoutRedirectNotice')}</span>
-              </div>
-            )}
-
-            {/* Mode Switcher Tabs */}
-            {authMode !== 'reset' &&
-              authMode !== 'verify_pending' &&
-              authMode !== 'update_password' && (
-                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('signin');
-                      setAuthError('');
-                      setAuthFeedback('');
-                    }}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-colors ${
-                      authMode === 'signin'
-                        ? 'bg-[#0F3D2E] text-white shadow-sm'
-                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900'
-                    }`}
-                  >
-                    {t('account.signInTab')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('signup');
-                      setAuthError('');
-                      setAuthFeedback('');
-                    }}
-                    className={`py-2 px-2 rounded-lg text-xs font-bold transition-colors ${
-                      authMode === 'signup'
-                        ? 'bg-[#0F3D2E] text-white shadow-sm'
-                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900'
-                    }`}
-                  >
-                    {t('account.signUpTab')}
-                  </button>
-                </div>
-              )}
-
-            {!isSupabaseConfigured && (
-              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
-                <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-bold">
-                    {t('account.unconfiguredNoticeTitle')}
-                  </p>
-                  <p className="mt-0.5 text-amber-800 leading-relaxed">
-                    {t('account.unconfiguredNoticeDesc')}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {authError && (
-              <div className="min-w-0 p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs font-semibold text-red-700">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed">{authError}</span>
-              </div>
-            )}
-
-            {customerAuthRestoreFailed && !currentCustomer && (
-              <div role="alert" className="min-w-0 p-3.5 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs font-semibold text-amber-900">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed">
-                  {t('account.sessionRestoreError')}
+          <div className="space-y-4 p-4 sm:p-6">
+            {(customerAuthError || customerProfileSyncError || customerAuthRestoreFailed) && (
+              <div
+                role="alert"
+                className="flex min-w-0 items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs font-semibold text-red-700"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span className="min-w-0 break-words leading-relaxed [overflow-wrap:anywhere]">
+                  {customerAuthError ||
+                    customerProfileSyncError ||
+                    t('account.sessionRestoreError')}
                 </span>
               </div>
             )}
 
-            {authFeedback && authMode !== 'verify_pending' && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2.5 text-xs font-semibold text-emerald-800">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="min-w-0 break-words [overflow-wrap:anywhere] leading-relaxed">{authFeedback}</span>
+            {inTelegramMiniApp ? (
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  isLoading={isRetryingTelegram}
+                  disabled={isRetryingTelegram}
+                  leftIcon={<RefreshCw className="h-4 w-4 text-[#C89D54]" />}
+                  onClick={handleRetryTelegram}
+                >
+                  Qayta tekshirish
+                </Button>
+                {telegramBotUrl && <a
+                  href={telegramBotUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-surface-card px-4 py-2.5 text-sm font-semibold text-gray-800 transition-colors hover:border-brand-green dark:border-[#2F5246] dark:bg-[#12211C] dark:text-gray-100"
+                >
+                  <Send className="h-4 w-4 text-brand-green" />
+                  <span>Telegramda ochish</span>
+                </a>}
               </div>
-            )}
-
-            {/* VIEW A: SIGN IN */}
-            {authMode === 'signin' && (
-              <form onSubmit={handleEmailSignIn} className="space-y-4">
-                <Input
-                  label={t('account.emailLabel')}
-                  required
-                  type="email"
-                  autoComplete="email"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  placeholder="namuna@mail.uz"
-                  leftIcon={<Mail className="w-4 h-4" />}
-                />
-
-                <Input
-                  label={t('account.passwordLabel')}
-                  required
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder="••••••••"
-                  leftIcon={<KeyRound className="w-4 h-4" />}
-                  rightElement={(
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((visible) => !visible)}
-                      aria-label={showPassword ? t('account.hidePassword') : t('account.showPassword')}
-                      aria-pressed={showPassword}
-                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#2F5246] bg-[#12211C] text-[#C89D54] transition-colors hover:bg-[#1A332A] focus:outline-none focus:ring-2 focus:ring-brand-gold"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  )}
-                />
-
-                <div className="flex items-center justify-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('reset');
-                      setAuthError('');
-                      setAuthFeedback('');
-                    }}
-                    className="text-xs font-bold text-brand-green hover:underline"
-                  >
-                    {t('account.forgotPasswordLink')}
-                  </button>
-                </div>
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  isLoading={isAuthSubmitting}
-                  leftIcon={<ShieldCheck className="w-4 h-4 text-[#C89D54]" />}
-                >
-                  {t('account.signInBtn')}
-                </Button>
-              </form>
-            )}
-
-            {/* VIEW B: SIGN UP */}
-            {authMode === 'signup' && (
-              <form onSubmit={handleEmailSignUp} className="space-y-4">
-                <Input
-                  label={t('cart.fullName')}
-                  required
-                  value={authFullName}
-                  onChange={(e) => setAuthFullName(e.target.value)}
-                  leftIcon={<User className="w-4 h-4" />}
-                />
-
-                <Input
-                  label={t('cart.phone')}
-                  required
-                  type="tel"
-                  value={authPhone}
-                  onChange={(e) =>
-                    setAuthPhone(formatUzbekPhone(e.target.value))
-                  }
-                  placeholder="+998 90 123-45-67"
-                  leftIcon={<Phone className="w-4 h-4" />}
-                />
-
-                <Input
-                  label={t('account.emailLabel')}
-                  required
-                  type="email"
-                  autoComplete="email"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  placeholder="namuna@mail.uz"
-                  leftIcon={<Mail className="w-4 h-4" />}
-                />
-
-                <Input
-                  label={t('account.passwordLabel')}
-                  required
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder="••••••••"
-                  leftIcon={<KeyRound className="w-4 h-4" />}
-                  rightElement={(
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((visible) => !visible)}
-                      aria-label={showPassword ? t('account.hidePassword') : t('account.showPassword')}
-                      aria-pressed={showPassword}
-                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#2F5246] bg-[#12211C] text-[#C89D54] transition-colors hover:bg-[#1A332A] focus:outline-none focus:ring-2 focus:ring-brand-gold"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  )}
-                />
-
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  isLoading={isAuthSubmitting}
-                  leftIcon={<Mail className="w-4 h-4 text-[#C89D54]" />}
-                  className="min-h-14 gap-2.5 px-3 py-3 text-sm leading-snug sm:px-5 sm:text-base"
-                >
-                  {t('account.signUpBtn')}
-                </Button>
-              </form>
-            )}
-
-            {/* VIEW C: PASSWORD RESET REQUEST */}
-            {authMode === 'reset' && (
+            ) : (
               <div className="space-y-3">
-                <form onSubmit={handleSendPasswordReset} className="space-y-4">
-                  <Input
-                    label={t('account.emailLabel')}
-                    required
-                    type="email"
-                    autoComplete="email"
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="namuna@mail.uz"
-                    leftIcon={<Mail className="w-4 h-4" />}
-                  />
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    size="lg"
-                    fullWidth
-                    isLoading={isAuthSubmitting}
-                    leftIcon={<Mail className="w-4 h-4 text-[#C89D54]" />}
-                  >
-                    {t('account.sendResetBtn')}
-                  </Button>
-                </form>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAuthMode('signin');
-                    setAuthError('');
-                    setAuthFeedback('');
-                  }}
-                  className="w-full text-center text-xs font-bold text-brand-green hover:underline"
+                {telegramBotUrl ? <a
+                  href={telegramBotUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/30 bg-[#0F3D2E] px-5 py-3 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-[#16533F] active:bg-[#09261C] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89D54]"
                 >
-                  {t('account.signInTab')}
-                </button>
-              </div>
-            )}
-
-            {/* VIEW D: UPDATE PASSWORD AFTER CLICKING RECOVERY LINK */}
-            {authMode === 'update_password' && (
-              <form onSubmit={handleUpdatePassword} className="space-y-4">
-                <Input
-                  label={t('account.newPasswordLabel')}
-                  required
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={authNewPassword}
-                  onChange={(e) => setAuthNewPassword(e.target.value)}
-                  placeholder="••••••••"
-                  leftIcon={<KeyRound className="w-4 h-4" />}
-                  rightElement={(
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((visible) => !visible)}
-                      aria-label={showPassword ? t('account.hidePassword') : t('account.showPassword')}
-                      aria-pressed={showPassword}
-                      className="flex min-h-9 min-w-9 items-center justify-center rounded-lg border border-[#2F5246] bg-[#12211C] text-[#C89D54] transition-colors hover:bg-[#1A332A] focus:outline-none focus:ring-2 focus:ring-brand-gold"
-                    >
-                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
-                  )}
-                />
+                  <Send className="h-4 w-4 text-[#C89D54] shrink-0" />
+                  <span>Telegramda ochish</span>
+                  <ExternalLink className="h-4 w-4 shrink-0 opacity-80" />
+                </a> : (
+                  <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm font-medium text-amber-900">
+                    Telegram bot havolasi hali sozlanmagan.
+                  </p>
+                )}
 
                 <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  isLoading={isAuthSubmitting}
-                  leftIcon={<CheckCircle2 className="w-4 h-4 text-[#C89D54]" />}
-                >
-                  {t('account.updatePasswordBtn')}
-                </Button>
-                <button
                   type="button"
-                  onClick={() => {
-                    clearRecoveryState();
-                    setAuthNewPassword('');
-                    setAuthMode('signin');
-                  }}
-                  className="w-full text-center text-xs font-bold text-brand-green hover:underline"
+                  variant="outline"
+                  size="md"
+                  fullWidth
+                  leftIcon={<ShoppingBag className="h-4 w-4" />}
+                  onClick={() => navigate('/catalog')}
                 >
-                  {t('account.signInTab')}
-                </button>
-              </form>
-            )}
-
-            {/* VIEW E: EMAIL VERIFICATION PENDING SCREEN */}
-            {authMode === 'verify_pending' && (
-              <div className="space-y-4">
-                <div className="space-y-2 text-center">
-                  <p className="break-all text-sm font-bold text-brand-green">
-                    {pendingEmail || authEmail}
-                  </p>
-                  <p className="text-sm leading-relaxed text-gray-600 dark:text-gray-300">
-                    {t('account.verifyPendingDesc')}
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2.5 sm:flex-row">
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    fullWidth
-                    isLoading={isAuthSubmitting}
-                    leftIcon={
-                      <RefreshCw className="w-4 h-4 text-[#C89D54]" />
-                    }
-                    onClick={handleCheckVerificationStatus}
-                  >
-                    {t('account.checkVerificationBtn')}
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
-                    fullWidth
-                    isLoading={isAuthSubmitting}
-                    leftIcon={<Mail className="w-4 h-4" />}
-                    onClick={handleResendConfirmationEmail}
-                  >
-                    {t('account.resendConfirmationBtn')}
-                  </Button>
-                </div>
-
-                {authFeedback &&
-                  authFeedback !== t('account.notVerifiedYet') && (
-                    <p role="status" className="text-center text-xs leading-relaxed text-emerald-700 dark:text-emerald-300">
-                      {authFeedback}
-                    </p>
-                  )}
-
-                <div className="pt-2 border-t border-gray-100 dark:border-[#28453B] text-center text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('signin');
-                      setAuthError('');
-                      setAuthFeedback('');
-                    }}
-                    className="font-bold text-brand-green hover:underline"
-                  >
-                    ← {t('account.signInTab')}
-                  </button>
-                </div>
+                  Katalogni koʻrish
+                </Button>
               </div>
             )}
           </div>
@@ -1192,93 +575,136 @@ export const AccountPage: React.FC = () => {
   }
 
   // ===========================================================================
-  // VERIFIED CUSTOMER DASHBOARD
+  // VERIFIED TELEGRAM CABINET DASHBOARD
   // ===========================================================================
-
   return (
     <div className="zaven-page-container py-5 sm:py-8 space-y-6 sm:space-y-8">
-      {/* Verified Customer Header Card */}
+      {customerProfileSyncError && (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-amber-900 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span className="min-w-0 break-words leading-relaxed [overflow-wrap:anywhere]">
+              {customerProfileSyncError}
+            </span>
+          </div>
+          {inTelegramMiniApp && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              leftIcon={<RefreshCw className="h-3.5 w-3.5" />}
+              onClick={handleRetryTelegram}
+            >
+              Qayta urinish
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Verified Telegram Customer Header Card */}
       <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-6 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#0F3D2E] text-[#C89D54] flex items-center justify-center font-extrabold text-xl shrink-0">
-            {currentCustomer.fullName.charAt(0).toUpperCase()}
-          </div>
+          {currentCustomer.telegramPhotoUrl ? (
+            <img
+              src={currentCustomer.telegramPhotoUrl}
+              alt={currentCustomer.fullName}
+              className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl object-cover border border-[#C89D54]/50 shrink-0"
+            />
+          ) : (
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#0F3D2E] text-[#C89D54] flex items-center justify-center font-extrabold text-xl shrink-0">
+              {(currentCustomer.fullName || 'Z').charAt(0).toUpperCase()}
+            </div>
+          )}
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 truncate">
-                {currentCustomer.fullName}
-              </h1>
+              {telegramProfileUrl ? (
+                <a
+                  href={telegramProfileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 truncate hover:text-brand-green dark:hover:text-[#E5C992] hover:underline"
+                >
+                  {currentCustomer.fullName}
+                </a>
+              ) : (
+                <h1 className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 truncate">
+                  {currentCustomer.fullName}
+                </h1>
+              )}
               <Badge variant="success" size="sm">
                 <CheckCircle2 className="w-3 h-3 mr-1" />
-                {t('account.verifiedBadge')}
+                Telegram orqali tasdiqlangan
               </Badge>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300 mt-0.5">
-              {currentCustomer.email && <span>{currentCustomer.email}</span>}
-              {currentCustomer.phone && <span>• {currentCustomer.phone}</span>}
-              {currentCustomer.telegramUsername && (
-                <span className="text-brand-green font-semibold">
-                  • {currentCustomer.telegramUsername}
-                </span>
-              )}
+              {currentCustomer.phone && <span>{currentCustomer.phone}</span>}
+              {currentCustomer.telegramUsername &&
+                (telegramProfileUrl ? (
+                  <a
+                    href={telegramProfileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-brand-green dark:text-[#E5C992] font-semibold hover:underline"
+                  >
+                    {currentCustomer.phone ? '• ' : ''}
+                    {currentCustomer.telegramUsername}
+                  </a>
+                ) : (
+                  <span className="text-brand-green font-semibold">
+                    {currentCustomer.phone ? '• ' : ''}
+                    {currentCustomer.telegramUsername}
+                  </span>
+                ))}
             </div>
             {profileSaved && (
-              <p role="status" className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+              <p
+                role="status"
+                className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+              >
                 {t('account.savedSuccess')}
               </p>
             )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            aria-label={t('account.editProfile')}
-            title={t('account.editProfile')}
-            onClick={() => {
-              setProfileName(currentCustomer.fullName);
-              setProfilePhone(currentCustomer.phone || '+998 ');
-              setProfileTelegram(currentCustomer.telegramUsername || '');
-              setProfileNewPassword('');
-              setProfileConfirmPassword('');
-              setIsProfileEditorOpen(true);
-              setProfileError('');
-              setProfileSaved(false);
-            }}
-            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 px-3 text-sm font-bold text-gray-700 hover:border-brand-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold dark:border-[#2F5246] dark:text-gray-200"
-          >
-            <Edit3 className="h-4 w-4" />
-            <span>{t('account.editProfile')}</span>
-          </button>
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={<LogOut className="w-4 h-4 text-red-600" />}
-            onClick={signOutCustomer}
-            className="text-red-600"
-          >
-            {t('account.signOut')}
-          </Button>
-        </div>
+        {!isVerifiedTelegramCustomer && (
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              aria-label={t('account.editProfile')}
+              title={t('account.editProfile')}
+              onClick={() => {
+                setProfileName(currentCustomer.fullName);
+                setProfilePhone(currentCustomer.phone || '+998 ');
+                setProfileTelegram(currentCustomer.telegramUsername || '');
+                setIsProfileEditorOpen(true);
+                setProfileError('');
+                setProfileSaved(false);
+              }}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 px-3 text-sm font-bold text-gray-700 hover:border-brand-green focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-gold dark:border-[#2F5246] dark:text-gray-200"
+            >
+              <Edit3 className="h-4 w-4" />
+              <span>{t('account.editProfile')}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {isProfileEditorOpen && (
+      {!isVerifiedTelegramCustomer && isProfileEditorOpen && (
         <section className="mt-4 bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-5 sm:p-6 shadow-card">
           <form onSubmit={handleSaveProfile} className="max-w-lg space-y-4">
             {profileError && (
-              <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold leading-relaxed text-red-700 break-words">
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold leading-relaxed text-red-700 break-words"
+              >
                 {profileError}
               </div>
             )}
 
-            <Input
-              label={t('account.emailLabel')}
-              type="email"
-              value={currentCustomer.email || ''}
-              disabled
-              leftIcon={<Mail className="w-4 h-4" />}
-              helperText={t('account.verifiedBadge')}
-            />
             <Input
               label={t('cart.fullName')}
               required
@@ -1303,26 +729,6 @@ export const AccountPage: React.FC = () => {
               placeholder={t('cart.telegramPlaceholder')}
               leftIcon={<Send className="w-4 h-4" />}
             />
-
-            <div className="border-t border-gray-200 dark:border-[#28453B] pt-4 space-y-3">
-              <h3 className="text-sm font-bold text-gray-900 dark:text-gray-100">
-                Parolni oʻzgartirish (ixtiyoriy)
-              </h3>
-              <Input
-                label="Yangi parol"
-                type="password"
-                autoComplete="new-password"
-                value={profileNewPassword}
-                onChange={(e) => setProfileNewPassword(e.target.value)}
-              />
-              <Input
-                label="Yangi parolni tasdiqlang"
-                type="password"
-                autoComplete="new-password"
-                value={profileConfirmPassword}
-                onChange={(e) => setProfileConfirmPassword(e.target.value)}
-              />
-            </div>
 
             <div className="flex flex-col-reverse gap-2 sm:flex-row">
               <Button
@@ -1391,10 +797,9 @@ export const AccountPage: React.FC = () => {
               {currentCustomer.addresses.length}
             </span>
           </button>
-
         </aside>
 
-        {/* Tappable Order Cards */}
+        {/* Tappable Order Cards & Saved Addresses */}
         <div className="lg:col-span-9">
           {activeTab === 'orders' && (
             <div className="space-y-3.5">
@@ -1499,63 +904,96 @@ export const AccountPage: React.FC = () => {
           )}
 
           {activeTab === 'addresses' && (
-            <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-5 sm:p-6 shadow-card space-y-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-lg font-extrabold text-gray-900">
+            <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-5 shadow-card space-y-4">
+              {addressActionError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+                >
+                  {addressActionError}
+                </p>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
                   {t('account.savedAddresses')}
                 </h2>
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
+                  className="shrink-0"
                   leftIcon={<Plus className="w-4 h-4" />}
                   onClick={() => handleOpenAddressModal()}
-                />
+                >
+                  Manzil qo‘shish
+                </Button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {currentCustomer.addresses.map((addr) => (
-                  <div
-                    key={addr.id}
-                    className="p-4 rounded-xl border border-gray-200 flex flex-col justify-between gap-3"
-                  >
-                    <div>
-                      <p className="text-sm font-bold text-gray-900">
-                        {addr.title}
-                      </p>
-                      <p className="text-xs text-gray-600 mt-1">
-                        {addr.region}, {addr.addressLine}
-                      </p>
+              {currentCustomer.addresses.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-300 p-5 text-sm text-gray-600 dark:border-[#365B4D] dark:text-gray-300">
+                  Hozircha saqlangan manzil yo‘q. Yetkazib berish manzilini qo‘shing.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {currentCustomer.addresses.map((addr) => (
+                    <div
+                      key={addr.id}
+                      className="min-w-0 rounded-xl border border-gray-200 bg-gray-50/70 p-3 sm:p-3.5 flex flex-col gap-2.5 transition-colors hover:border-emerald-300 dark:border-[#28453B] dark:bg-[#102019] dark:hover:border-[#3C6A56]"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="break-words text-sm font-bold text-gray-900 dark:text-gray-100">
+                            {addr.title}
+                          </p>
+                          {addr.isDefault && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200">
+                              Asosiy
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 break-words text-xs leading-relaxed text-gray-600 dark:text-gray-300 [overflow-wrap:anywhere]">
+                          {addr.region}
+                          {addr.district ? ` · ${addr.district}` : ''},{' '}
+                          {addr.addressLine}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-end gap-1 border-t border-gray-200/80 pt-1.5 text-xs dark:border-[#28453B]">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenAddressModal(addr)}
+                          aria-label={`${addr.title} manzilini tahrirlash`}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 font-semibold text-brand-green transition-colors hover:bg-emerald-50 dark:hover:bg-[#1A332A]"
+                        >
+                          <Edit3 className="w-4 h-4" /> Tahrirlash
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAddress(addr.id)}
+                          disabled={Boolean(deletingAddressId)}
+                          aria-label={`${addr.title} manzilini o‘chirish`}
+                          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50 dark:hover:bg-red-950/30"
+                        >
+                          <Trash2 className="w-4 h-4" />{' '}
+                          {deletingAddressId === addr.id
+                            ? 'O‘chirilmoqda…'
+                            : 'O‘chirish'}
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center justify-end gap-3 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenAddressModal(addr)}
-                        className="font-semibold text-brand-green"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteAddress(addr.id)}
-                        className="font-semibold text-red-600"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
-
         </div>
       </div>
 
       {/* Address Modal */}
       <Modal
         isOpen={isAddressModalOpen && !isAddressMapOpen}
-        onClose={() => setIsAddressModalOpen(false)}
+        onClose={() => {
+          if (!isSavingAddress) setIsAddressModalOpen(false);
+        }}
         title={t('account.savedAddresses')}
         maxWidth="md"
         footer={
@@ -1565,6 +1003,7 @@ export const AccountPage: React.FC = () => {
               size="md"
               fullWidth
               onClick={() => setIsAddressModalOpen(false)}
+              disabled={isSavingAddress}
             >
               {t('footer.cancelBtn')}
             </Button>
@@ -1574,6 +1013,8 @@ export const AccountPage: React.FC = () => {
               variant="primary"
               size="md"
               fullWidth
+              isLoading={isSavingAddress}
+              disabled={isSavingAddress}
             >
               {t('account.saveChanges')}
             </Button>
@@ -1585,6 +1026,14 @@ export const AccountPage: React.FC = () => {
           onSubmit={handleSaveAddress}
           className="space-y-4"
         >
+          {addressActionError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-sm font-semibold text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+            >
+              {addressActionError}
+            </p>
+          )}
           <Input
             label={t('account.addressTitle')}
             required
@@ -1621,6 +1070,15 @@ export const AccountPage: React.FC = () => {
             value={addrLine}
             onChange={(e) => setAddrLine(e.target.value)}
           />
+          <label className="flex min-h-10 items-center gap-2 text-sm font-semibold text-gray-800 dark:text-gray-200">
+            <input
+              type="checkbox"
+              checked={addrDefault}
+              onChange={(event) => setAddrDefault(event.target.checked)}
+              className="h-4 w-4 accent-emerald-700"
+            />
+            Asosiy manzil sifatida belgilash
+          </label>
         </form>
       </Modal>
 
@@ -1675,7 +1133,6 @@ export const AccountPage: React.FC = () => {
       >
         {selectedOrder && (
           <div className="space-y-4 text-xs sm:text-sm">
-            {/* Section 1: Order Status & Date */}
             <div className="p-3.5 rounded-xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-mono font-extrabold text-brand-green text-sm">
@@ -1693,7 +1150,6 @@ export const AccountPage: React.FC = () => {
               </Badge>
             </div>
 
-            {/* Section 2: Estimated Delivery Time (Strictly separated from Address) */}
             <div className="p-3 rounded-xl bg-brand-green-light/60 border border-brand-green/20 flex items-center justify-between gap-2">
               <span className="font-semibold text-gray-800 dark:text-gray-200 flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-brand-green shrink-0" />
@@ -1704,34 +1160,27 @@ export const AccountPage: React.FC = () => {
               </Badge>
             </div>
 
-            {/* Section 3: Delivery Address & Payment Method */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="p-3.5 rounded-xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] space-y-1">
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400 flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5 text-brand-green" />
-                  <span>{t('cart.step2Title')}</span>
+                  <span>{t('cart.addressHeading')}</span>
                 </p>
                 <p className="font-bold text-gray-900 dark:text-gray-100">
                   {selectedOrder.region}
                   {selectedOrder.district ? `, ${selectedOrder.district}` : ''}
                 </p>
-                <p className="text-xs text-gray-600 dark:text-gray-300 break-words">
+                <p className="min-w-0 text-xs text-gray-600 dark:text-gray-300 break-words [overflow-wrap:anywhere]">
                   {selectedOrder.address}
                 </p>
-                {selectedOrder.locationCoordinates && (
-                  <p className="text-[11px] font-mono text-brand-green">
-                    Pin: {selectedOrder.locationCoordinates.lat},{' '}
-                    {selectedOrder.locationCoordinates.lng}
-                  </p>
-                )}
               </div>
 
               <div className="p-3.5 rounded-xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] space-y-1">
                 <p className="text-[11px] font-extrabold uppercase tracking-wider text-gray-400 flex items-center gap-1">
                   <CreditCard className="w-3.5 h-3.5 text-brand-green" />
-                  <span>{t('cart.step3Title')}</span>
+                  <span>{t('cart.paymentHeading')}</span>
                 </p>
-                <p className="font-bold text-gray-900 dark:text-gray-100 break-words">
+                <p className="font-bold text-gray-900 dark:text-gray-100 break-words [overflow-wrap:anywhere]">
                   {selectedOrder.paymentMethodLabel}
                 </p>
                 <div className="pt-1">
@@ -1754,7 +1203,7 @@ export const AccountPage: React.FC = () => {
                 </div>
                 {selectedOrder.paymentVerificationStatus === 'rejected' &&
                   selectedOrder.paymentReviewNote?.trim() && (
-                    <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
+                    <p className="break-words [overflow-wrap:anywhere] rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium leading-relaxed text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
                       <span className="font-bold">
                         {t('transfer.rejectionReason')}:
                       </span>{' '}
@@ -1764,7 +1213,6 @@ export const AccountPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Section 4: Itemized Products List */}
             <div className="border border-gray-200 dark:border-[#28453B] rounded-xl divide-y divide-gray-200 dark:divide-[#28453B] overflow-hidden">
               {selectedOrder.items.map((item) => (
                 <div
@@ -1793,7 +1241,6 @@ export const AccountPage: React.FC = () => {
               ))}
             </div>
 
-            {/* Section 5: Order Totals Breakdown */}
             <div className="p-4 rounded-xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] space-y-2">
               <div className="flex justify-between text-gray-700 dark:text-gray-300">
                 <span>{t('cart.productsSubtotal')}:</span>

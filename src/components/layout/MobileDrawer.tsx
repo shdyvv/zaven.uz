@@ -129,7 +129,7 @@ export const MobileDrawer: React.FC<MobileDrawerProps> = ({
                   <p className="text-[11px] text-gray-600 dark:text-gray-300 truncate">
                     {currentCustomer
                       ? currentCustomer.phone
-                      : t('header.signIn')}
+                      : 'Telegramda ochish'}
                   </p>
                 </div>
               </div>

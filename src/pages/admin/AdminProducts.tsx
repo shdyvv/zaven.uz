@@ -57,6 +57,28 @@ const ICON_OPTIONS = [
   { value: 'Compass', label: 'Avto va Sayohat (Compass)' },
 ];
 
+const PRODUCT_DRAFT_STORAGE_KEY = 'zaven-admin-new-product-draft-v2';
+const LEGACY_PRODUCT_DRAFT_STORAGE_KEY = 'zaven-admin-new-product-draft-v1';
+const PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS = 30_000;
+
+// A three-digit random SKU quickly collides as products are added; that
+// becomes a Postgres 409 because products.sku is unique.
+const generateProductSku = () =>
+  `ZVN-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
+  let timer = 0;
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      timer = window.setTimeout(
+        () => reject(new Error('Rasm yuklash 30 soniyada tugamadi. Internet va Supabase Storage ruxsatlarini tekshirib, qayta urinib koʻring.')),
+        timeoutMs,
+      );
+    }),
+  ]).finally(() => window.clearTimeout(timer));
+};
+
 export const AdminProducts: React.FC<AdminProductsProps> = ({
   initialSection = 'products',
 }) => {
@@ -109,10 +131,105 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
   const [isUploadingProductImages, setIsUploadingProductImages] =
     useState<boolean>(false);
   const [productFormError, setProductFormError] = useState<string>('');
+  const [productDraftRestored, setProductDraftRestored] = useState(false);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
   const [isDeletingProduct, setIsDeletingProduct] = useState(false);
   const [isSavingCategory, setIsSavingCategory] = useState(false);
   const [isSavingStock, setIsSavingStock] = useState(false);
+
+  // Keep an in-progress new product when the admin page is refreshed or revisited.
+  useEffect(() => {
+    try {
+      const rawDraft = localStorage.getItem(PRODUCT_DRAFT_STORAGE_KEY)
+        || sessionStorage.getItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+      if (!rawDraft) return;
+      const draft = JSON.parse(rawDraft) as {
+        savedAt?: number;
+        name?: string;
+        sku?: string;
+        categoryId?: string;
+        price?: number;
+        salePrice?: number | null;
+        costPrice?: number;
+        stock?: number;
+        lowStockThreshold?: number;
+        status?: ProductStatus;
+        shortDescription?: string;
+        description?: string;
+        featuresText?: string;
+        images?: string[];
+        isNew?: boolean;
+        isPopular?: boolean;
+        isRecommended?: boolean;
+      };
+      if (!draft.savedAt || Date.now() - draft.savedAt > 30 * 24 * 60 * 60 * 1000) {
+        localStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+        sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+        return;
+      }
+
+      localStorage.setItem(PRODUCT_DRAFT_STORAGE_KEY, rawDraft);
+      sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+
+      setIsNewProductMode(true);
+      setEditingProductId(`prod-${Date.now()}`);
+      setProdName(draft.name || '');
+      setProdSku(draft.sku || generateProductSku());
+      setProdCategoryId(draft.categoryId || categories[0]?.id || 'cat-home');
+      setProdPrice(draft.price ?? 0);
+      setProdSalePrice(draft.salePrice ?? null);
+      setProdCostPrice(draft.costPrice ?? 0);
+      setProdStock(draft.stock ?? 15);
+      setProdLowStockThreshold(draft.lowStockThreshold ?? 5);
+      setProdStatus(draft.status || 'active');
+      setProdShortDesc(draft.shortDescription || '');
+      setProdDesc(draft.description || '');
+      setProdFeaturesText(draft.featuresText || '');
+      setProdImages(Array.isArray(draft.images) ? draft.images : []);
+      setProdIsNew(Boolean(draft.isNew));
+      setProdIsPopular(Boolean(draft.isPopular));
+      setProdIsRecommended(Boolean(draft.isRecommended));
+      setProductDraftRestored(true);
+      setIsProductModalOpen(true);
+    } catch {
+      try {
+        localStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+        sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+      } catch { /* ignore unavailable storage */ }
+    }
+  // Restore once per mounted admin page.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!isProductModalOpen || !isNewProductMode) return;
+    try {
+      localStorage.setItem(PRODUCT_DRAFT_STORAGE_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        name: prodName,
+        sku: prodSku,
+        categoryId: prodCategoryId,
+        price: prodPrice,
+        salePrice: prodSalePrice,
+        costPrice: prodCostPrice,
+        stock: prodStock,
+        lowStockThreshold: prodLowStockThreshold,
+        status: prodStatus,
+        shortDescription: prodShortDesc,
+        description: prodDesc,
+        featuresText: prodFeaturesText,
+        images: prodImages,
+        isNew: prodIsNew,
+        isPopular: prodIsPopular,
+        isRecommended: prodIsRecommended,
+      }));
+    } catch {
+      // The editor remains usable if browser storage is unavailable.
+    }
+  }, [isProductModalOpen, isNewProductMode, prodName, prodSku, prodCategoryId,
+    prodPrice, prodSalePrice, prodCostPrice, prodStock, prodLowStockThreshold,
+    prodStatus, prodShortDesc, prodDesc, prodFeaturesText, prodImages,
+    prodIsNew, prodIsPopular, prodIsRecommended]);
 
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
 
@@ -172,6 +289,18 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
 
   const handleOpenProductModal = (product?: Product) => {
     setProductFormError('');
+    setProductDraftRestored(false);
+    if (!product) {
+      try {
+        const rawDraft = localStorage.getItem(PRODUCT_DRAFT_STORAGE_KEY);
+        const draft = rawDraft ? JSON.parse(rawDraft) as { savedAt?: number } : null;
+        if (draft?.savedAt && Date.now() - draft.savedAt <= 30 * 24 * 60 * 60 * 1000) {
+          setIsNewProductMode(true);
+          setIsProductModalOpen(true);
+          return;
+        }
+      } catch { /* start a fresh form if local storage is unavailable */ }
+    }
     if (product) {
       setIsNewProductMode(false);
       setEditingProductId(product.id);
@@ -195,7 +324,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       setIsNewProductMode(true);
       setEditingProductId(`prod-${Date.now()}`);
       setProdName('');
-      setProdSku(`ZVN-${Math.floor(100 + Math.random() * 900)}`);
+      setProdSku(generateProductSku());
       setProdCategoryId(categories[0]?.id || 'cat-home');
       setProdPrice(0);
       setProdSalePrice(null);
@@ -226,7 +355,10 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
     try {
       const uploadedUrls: string[] = [];
       for (const file of files) {
-        const url = await uploadImageFile(file, 'products');
+        const url = await withTimeout(
+          uploadImageFile(file, 'products'),
+          PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS,
+        );
         uploadedUrls.push(url);
       }
       setProdImages((prev) => [...prev, ...uploadedUrls]);
@@ -254,7 +386,10 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
 
     setIsUploadingProductImages(true);
     try {
-      const url = await uploadImageFile(file, 'products');
+      const url = await withTimeout(
+        uploadImageFile(file, 'products'),
+        PRODUCT_IMAGE_UPLOAD_TIMEOUT_MS,
+      );
       setProdImages((prev) =>
         prev.map((oldUrl, idx) => (idx === index ? url : oldUrl))
       );
@@ -328,7 +463,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
       id: editingProductId,
       slug:
         existingProd?.slug ||
-        `${slugify(prodName)}-${Date.now().toString().slice(-4)}`,
+        `${slugify(prodName)}-${slugify(prodSku).toLowerCase()}`,
       sku: prodSku.trim().toUpperCase(),
       name: prodName.trim(),
       categoryId: prodCategoryId,
@@ -362,7 +497,15 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
     setIsSavingProduct(true);
     try {
       const result = await saveProduct(nextProduct, isNewProductMode);
-      if (result.ok) setIsProductModalOpen(false);
+      if (result.ok) {
+        if (isNewProductMode) {
+          try {
+            localStorage.removeItem(PRODUCT_DRAFT_STORAGE_KEY);
+            sessionStorage.removeItem(LEGACY_PRODUCT_DRAFT_STORAGE_KEY);
+          } catch { /* ignore unavailable storage */ }
+        }
+        setIsProductModalOpen(false);
+      }
       else setProductFormError(result.error || 'Mahsulot saqlanmadi. Qayta urinib koʻring.');
     } finally {
       setIsSavingProduct(false);
@@ -1023,6 +1166,7 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
             : 'Mahsulotni tahrirlash'
         }
         maxWidth="2xl"
+        fillViewport
         footer={
           <div className="w-full grid grid-cols-2 gap-3">
             <Button
@@ -1052,6 +1196,11 @@ export const AdminProducts: React.FC<AdminProductsProps> = ({
           onSubmit={handleSaveProductSubmit}
           className="min-w-0 space-y-5 text-xs sm:text-sm [&_input]:text-base sm:[&_input]:text-sm"
         >
+          {productDraftRestored && (
+            <div role="status" className="rounded-lg border border-emerald-700/40 bg-emerald-900/20 p-2.5 text-xs font-semibold text-emerald-300">
+              Oldingi mahsulot qoralamangiz tiklandi.
+            </div>
+          )}
           {productFormError && (
             <div role="alert" className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold leading-relaxed text-red-700 break-words">
               {productFormError}

@@ -1,9 +1,10 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.8';
+import { verifyTelegramSessionToken } from '../_shared/telegramAuth.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type',
+    'authorization, x-client-info, apikey, content-type, x-telegram-session',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Max-Age': '86400',
   Vary: 'Origin',
@@ -50,6 +51,8 @@ interface StoredOrder {
   id: string;
   order_number: string;
   customer_phone: string;
+  customer_email: string | null;
+  telegram_user_id: number | null;
   total_amount: number;
   payment_receipt_path: string | null;
   idempotency_payload_hash: string | null;
@@ -82,6 +85,92 @@ const normalizePhone = (phone: string) => phone.replace(/\D/g, '');
 const displayOrderNumber = (orderNumber: string) => {
   const match = /^ZVN-([A-F0-9]{32})$/i.exec(orderNumber);
   return match ? `ZVN-${match[1].slice(0, 12).toUpperCase()}` : orderNumber;
+};
+
+const escapeTelegramHtml = (value: unknown): string => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;');
+
+const getTelegramAdminRecipients = async (
+  adminClient: ReturnType<typeof createClient>
+): Promise<string[]> => {
+  const configured = [
+  ...(Deno.env.get('TELEGRAM_ADMIN_CHAT_ID') || '').split(','),
+  ...(Deno.env.get('TELEGRAM_BOT_ADMIN_IDS') || '').split(','),
+  ];
+  const { data, error } = await adminClient.from('telegram_bot_admins').select('telegram_user_id');
+  if (error) console.error('Telegram dynamic admin lookup failed:', error.code || error.message);
+  return [...new Set([
+    ...configured,
+    ...(data || []).map((row) => String(row.telegram_user_id)),
+  ].map((value) => value.trim()).filter((value) => /^-?\d+$/.test(value)))];
+};
+
+const getTelegramBotToken = (): string =>
+  (Deno.env.get('TELEGRAM_CUSTOMER_BOT_TOKEN') || Deno.env.get('TELEGRAM_BOT_TOKEN') || '').trim();
+
+const sendOrderTelegramNotification = async (
+  order: SubmitOrderPayload,
+  adminClient: ReturnType<typeof createClient>,
+  options: { receiptBytes?: Uint8Array | null; receiptMime?: string; receiptName?: string } = {}
+): Promise<{ status: 'sent' | 'failed' | 'not_configured'; error: string | null }> => {
+  const token = getTelegramBotToken();
+  const recipients = await getTelegramAdminRecipients(adminClient);
+  if (!token || recipients.length === 0) {
+    return { status: 'not_configured', error: 'Telegram bot tokeni yoki admin chat/ID ro‘yxati sozlanmagan.' };
+  }
+
+  const itemSummary = (order.items || []).map((item) =>
+    `• ${escapeTelegramHtml(item.productName)} (${Number(item.quantity) || 1}x) — ${Number(item.totalPrice || 0).toLocaleString('uz-UZ')} so‘m`
+  ).join('\n');
+  const text = [
+    `🛍 <b>ZAVEN — YANGI BUYURTMA #${escapeTelegramHtml(displayOrderNumber(order.orderNumber))}</b>`,
+    `👤 Mijoz: ${escapeTelegramHtml(order.customerName)}`,
+    `📞 Tel: ${escapeTelegramHtml(order.customerPhone)}`,
+    `📍 Manzil: ${escapeTelegramHtml([order.region, order.district, order.address].filter(Boolean).join(', '))}`,
+    `💳 To‘lov: ${escapeTelegramHtml(order.paymentMethodLabel)}`,
+    `💰 <b>Jami: ${Number(order.totalAmount || 0).toLocaleString('uz-UZ')} so‘m</b>`,
+    `\n📦 <b>Mahsulotlar:</b>\n${itemSummary || '• Mahsulot maʼlumoti yo‘q'}`,
+  ].join('\n').slice(0, 3900);
+
+  let sentCount = 0;
+  const errors: string[] = [];
+  for (const chatId of recipients) {
+    try {
+      const receiptBytes = options.receiptBytes || null;
+      const receiptMime = options.receiptMime || '';
+      const sendReceipt = Boolean(receiptBytes && (receiptMime.startsWith('image/') || receiptMime === 'application/pdf'));
+      const method = sendReceipt
+        ? receiptMime === 'application/pdf' ? 'sendDocument' : 'sendPhoto'
+        : 'sendMessage';
+      let response: Response;
+      if (method === 'sendMessage') {
+        response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+        });
+      } else {
+        const form = new FormData();
+        form.append('chat_id', chatId);
+        form.append('caption', text.slice(0, 1024));
+        form.append('parse_mode', 'HTML');
+        form.append(method === 'sendPhoto' ? 'photo' : 'document', new Blob([receiptBytes!], { type: receiptMime }), options.receiptName || 'receipt');
+        response = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', body: form });
+      }
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.ok !== true) throw new Error(result?.description || `Telegram HTTP ${response.status}`);
+      sentCount += 1;
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : 'Telegram yuborilmadi.');
+    }
+  }
+  if (sentCount > 0) {
+    return { status: 'sent', error: errors.length ? `${sentCount} ta adminga yetdi, ${errors.length} tasiga yetmadi: ${errors[0]}` : null };
+  }
+  return { status: 'failed', error: errors.join(' · ').slice(0, 800) || 'Telegram xabari yuborilmadi.' };
 };
 
 async function findOrCreateCustomer(
@@ -183,6 +272,46 @@ async function findOrCreateCustomer(
   }
 }
 
+async function syncTelegramCustomerOrderTotals(
+  adminClient: ReturnType<typeof createClient>,
+  customerId: string,
+  telegramUserId: number,
+  order: SubmitOrderPayload
+) {
+  const history = await adminClient
+    .from('orders')
+    .select('id,total_amount,status,is_deleted,created_at')
+    .eq('telegram_user_id', telegramUserId);
+  if (history.error) throw new Error('Mijoz buyurtmalari hisoblanmadi');
+
+  const activeOrders = (history.data || []).filter((item) => !item.is_deleted);
+  const countableOrders = activeOrders.filter((item) => item.status !== 'cancelled');
+  const lastOrder = [...activeOrders].sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  )[0];
+
+  const { data: updatedCustomer, error: totalsError } = await adminClient
+    .from('customers')
+    .update({
+      order_count: countableOrders.length,
+      total_spent: countableOrders.reduce(
+        (total, item) => total + Number(item.total_amount || 0),
+        0
+      ),
+      last_order_date: lastOrder?.created_at || null,
+    })
+    .eq('id', customerId)
+    .eq('telegram_user_id', telegramUserId)
+    .select('id')
+    .maybeSingle();
+
+  if (totalsError || !updatedCustomer?.id) {
+    throw new Error(
+      `Mijoz buyurtma jami yangilanmadi: ${totalsError?.message || 'Bazadan tasdiq kelmadi.'}`
+    );
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -194,8 +323,7 @@ Deno.serve(async (req: Request) => {
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
     const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    const telegramBotToken = Deno.env.get('TELEGRAM_BOT_TOKEN') || '';
-    const telegramAdminChatId = Deno.env.get('TELEGRAM_ADMIN_CHAT_ID') || '';
+    const telegramSessionSecret = (Deno.env.get('TELEGRAM_SESSION_SECRET') || '').trim();
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(500, {
         ok: false,
@@ -214,26 +342,127 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = parsedBody as Record<string, unknown>;
+    if (body.action === 'retry_telegram_notification') {
+      const orderNumber = typeof body.orderNumber === 'string' ? body.orderNumber.trim() : '';
+      if (!/^ZVN-[A-F0-9]{32}$/i.test(orderNumber)) {
+        return jsonResponse(400, { ok: false, error: 'Buyurtma raqami noto‘g‘ri.' });
+      }
+      const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+      const authorization = req.headers.get('Authorization') || '';
+      if (!anonKey || !authorization) {
+        return jsonResponse(401, { ok: false, error: 'Owner sessiyasi topilmadi.' });
+      }
+      const userClient = createClient(supabaseUrl, anonKey, { global: { headers: { Authorization: authorization } } });
+      const { data: { user }, error: authError } = await userClient.auth.getUser();
+      if (authError || !user?.email_confirmed_at) {
+        return jsonResponse(401, { ok: false, error: 'Tasdiqlangan owner sessiyasi talab qilinadi.' });
+      }
+      const { data: isOwner, error: ownerError } = await userClient.rpc('is_store_owner');
+      if (ownerError || isOwner !== true) {
+        return jsonResponse(403, { ok: false, error: 'Telegram xabari faqat do‘kon egasi tomonidan qayta yuboriladi.' });
+      }
+
+      const adminClient = createClient(supabaseUrl, serviceRoleKey);
+      const { data: row, error: orderError } = await adminClient.from('orders')
+        .select('id,order_number,customer_name,customer_phone,region,district,address,payment_method_label,total_amount,items')
+        .eq('order_number', orderNumber).eq('is_deleted', false).maybeSingle();
+      if (orderError || !row) {
+        return jsonResponse(404, { ok: false, error: orderError?.message || 'Buyurtma topilmadi.' });
+      }
+      const rawItems = Array.isArray(row.items) ? row.items : [];
+      const retryOrder: SubmitOrderPayload = {
+        orderNumber: row.order_number,
+        customerName: row.customer_name || 'Mijoz',
+        customerPhone: row.customer_phone || '',
+        region: row.region || '',
+        district: row.district || '',
+        address: row.address || '',
+        paymentMethodId: '',
+        paymentMethodLabel: row.payment_method_label || '',
+        subtotal: Number(row.total_amount || 0),
+        totalAmount: Number(row.total_amount || 0),
+        items: rawItems.map((item: Record<string, unknown>) => ({
+          productName: String(item.productName || item.product_name || item.name || 'Mahsulot'),
+          quantity: Number(item.quantity || item.qty || 1),
+          totalPrice: Number(item.totalPrice || item.total_price || item.price || 0),
+        })),
+      };
+      const notification = await sendOrderTelegramNotification(retryOrder, adminClient);
+      const { error: updateError } = await adminClient.from('orders').update({
+        telegram_notification_status: notification.status,
+        telegram_notification_error: notification.error,
+      }).eq('order_number', orderNumber);
+      if (updateError) {
+        return jsonResponse(500, { ok: false, error: `Telegram yuborildi, ammo holat saqlanmadi: ${updateError.message}` });
+      }
+      return jsonResponse(200, {
+        ok: true,
+        orderId: row.id,
+        orderNumber,
+        telegramNotificationStatus: notification.status,
+        telegramNotificationError: notification.error,
+      });
+    }
+
     const order = body.order;
     if (!isSubmitOrderPayload(order)) {
       return jsonResponse(400, { ok: false, error: 'Buyurtma maʼlumotlari notoʻgʻri.' });
     }
     const adminClient = createClient(supabaseUrl, serviceRoleKey);
-    const token = req.headers.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1];
-    if (!token) return jsonResponse(401, {ok:false, error:'Hisobga kiring'});
-    const {data: {user}, error: authError} = await adminClient.auth.getUser(token);
-    if (authError || !user?.email_confirmed_at || !user.email ||
-        user.email.toLowerCase() !== order.customerEmail?.trim().toLowerCase()) {
-      return jsonResponse(403, {ok:false, error:'Tasdiqlangan xaridor hisobi talab qilinadi'});
-    }
-    const profile = await adminClient.from('customers').select('is_blocked,is_deleted')
-      .eq('auth_user_id', user.id).maybeSingle();
-    const legacy = !profile.data && !profile.error
-      ? await adminClient.from('customers').select('is_blocked,is_deleted')
-        .eq('email', user.email.trim().toLowerCase()).is('auth_user_id', null).maybeSingle()
-      : profile;
-    if (legacy.error || legacy.data?.is_blocked || legacy.data?.is_deleted) {
-      return jsonResponse(403, {ok:false, error:'Xaridor hisobi tekshiruvdan oʻtmadi'});
+    const tgSessionHeader = req.headers.get('x-telegram-session')?.trim() || '';
+    let authenticatedAuthUserId: string | null = null;
+    let authenticatedEmail: string | null = null;
+    let authenticatedTelegramUserId: number | null = null;
+    let authenticatedCustomerId: string | null = null;
+
+    if (tgSessionHeader) {
+      if (telegramSessionSecret.length < 32) {
+        return jsonResponse(500, { ok: false, error: 'Telegram sessiya sozlamasi toʻliq emas.' });
+      }
+      const verifiedTg = await verifyTelegramSessionToken(tgSessionHeader, telegramSessionSecret);
+      if (!verifiedTg.ok) {
+        return jsonResponse(401, { ok: false, error: verifiedTg.error });
+      }
+      const tgProfile = await adminClient
+        .from('customers')
+        .select('id,is_blocked,is_deleted')
+        .eq('telegram_user_id', verifiedTg.session.telegramUserId)
+        .eq('id', verifiedTg.session.customerId)
+        .maybeSingle();
+      if (
+        tgProfile.error ||
+        !tgProfile.data?.id ||
+        tgProfile.data.is_blocked ||
+        tgProfile.data.is_deleted
+      ) {
+        return jsonResponse(403, { ok: false, error: 'Telegram xaridor hisobi tekshiruvdan oʻtmadi.' });
+      }
+      authenticatedTelegramUserId = verifiedTg.session.telegramUserId;
+      authenticatedCustomerId = String(tgProfile.data.id);
+    } else {
+      const token = req.headers.get('Authorization')?.match(/^Bearer (.+)$/i)?.[1];
+      if (!token) return jsonResponse(401, { ok: false, error: 'Hisobga kiring' });
+      const { data: { user }, error: authError } = await adminClient.auth.getUser(token);
+      if (
+        authError ||
+        !user?.email_confirmed_at ||
+        !user.email ||
+        user.email.toLowerCase() !== order.customerEmail?.trim().toLowerCase()
+      ) {
+        return jsonResponse(403, { ok: false, error: 'Tasdiqlangan xaridor hisobi talab qilinadi' });
+      }
+      const profile = await adminClient.from('customers').select('id,is_blocked,is_deleted')
+        .eq('auth_user_id', user.id).maybeSingle();
+      const legacy = !profile.data && !profile.error
+        ? await adminClient.from('customers').select('id,is_blocked,is_deleted')
+          .eq('email', user.email.trim().toLowerCase()).is('auth_user_id', null).maybeSingle()
+        : profile;
+      if (legacy.error || legacy.data?.is_blocked || legacy.data?.is_deleted) {
+        return jsonResponse(403, { ok: false, error: 'Xaridor hisobi tekshiruvdan oʻtmadi' });
+      }
+      authenticatedAuthUserId = user.id;
+      authenticatedEmail = user.email.trim().toLowerCase();
+      authenticatedCustomerId = legacy.data?.id ? String(legacy.data.id) : null;
     }
     const fingerprintBytes = await crypto.subtle.digest(
       'SHA-256',
@@ -248,7 +477,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: existingOrder, error: lookupError } = await adminClient
       .from('orders')
-      .select('id,order_number,customer_phone,total_amount,payment_receipt_path,idempotency_payload_hash,telegram_notification_status,telegram_notification_error')
+      .select('id,order_number,customer_phone,customer_email,telegram_user_id,total_amount,payment_receipt_path,idempotency_payload_hash,telegram_notification_status,telegram_notification_error')
       .eq('order_number', order.orderNumber)
       .maybeSingle();
     if (lookupError) {
@@ -259,6 +488,17 @@ Deno.serve(async (req: Request) => {
     }
 
     let existing = existingOrder as StoredOrder | null;
+    if (existing) {
+      const ownsExistingOrder = authenticatedTelegramUserId
+        ? existing.telegram_user_id === authenticatedTelegramUserId
+        : Boolean(
+            authenticatedEmail &&
+              existing.customer_email?.trim().toLowerCase() === authenticatedEmail
+          );
+      if (!ownsExistingOrder) {
+        return jsonResponse(409, { ok: false, error: 'Buyurtma identifikatori band. Yangi urinish boshlang.' });
+      }
+    }
     if (
       existing &&
       ((existing.idempotency_payload_hash &&
@@ -346,10 +586,12 @@ Deno.serve(async (req: Request) => {
         .from('orders')
         .insert({
             order_number: order.orderNumber,
+            customer_id: authenticatedCustomerId,
+            telegram_user_id: authenticatedTelegramUserId,
             idempotency_payload_hash: idempotencyPayloadHash,
             customer_name: order.customerName,
             customer_phone: order.customerPhone,
-            customer_email: order.customerEmail || null,
+            customer_email: authenticatedEmail || null,
             customer_telegram: order.customerTelegram || null,
             region: order.region,
             district: order.district || null,
@@ -373,13 +615,13 @@ Deno.serve(async (req: Request) => {
               order.paymentVerificationStatus || 'not_required',
             status: 'new',
           })
-        .select('id,order_number,customer_phone,total_amount,payment_receipt_path')
+        .select('id,order_number,customer_phone,customer_email,telegram_user_id,total_amount,payment_receipt_path')
         .maybeSingle();
 
       if (saveOrderError?.code === '23505') {
         const duplicateLookup = await adminClient
           .from('orders')
-          .select('id,order_number,customer_phone,total_amount,payment_receipt_path,idempotency_payload_hash,telegram_notification_status,telegram_notification_error')
+          .select('id,order_number,customer_phone,customer_email,telegram_user_id,total_amount,payment_receipt_path,idempotency_payload_hash,telegram_notification_status,telegram_notification_error')
           .eq('order_number', order.orderNumber)
           .maybeSingle();
         if (duplicateLookup.error || !duplicateLookup.data) {
@@ -389,6 +631,18 @@ Deno.serve(async (req: Request) => {
           });
         }
         existing = duplicateLookup.data as StoredOrder;
+        const ownsDuplicate = authenticatedTelegramUserId
+          ? existing.telegram_user_id === authenticatedTelegramUserId
+          : Boolean(
+              authenticatedEmail &&
+                existing.customer_email?.trim().toLowerCase() === authenticatedEmail
+            );
+        if (!ownsDuplicate) {
+          return jsonResponse(409, {
+            ok: false,
+            error: 'Buyurtma identifikatori band. Yangi urinish boshlang.',
+          });
+        }
         if (
           (existing.idempotency_payload_hash &&
             existing.idempotency_payload_hash !== idempotencyPayloadHash) ||
@@ -437,72 +691,27 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    await findOrCreateCustomer(adminClient, order, user.id);
+    if (authenticatedTelegramUserId && authenticatedCustomerId) {
+      await syncTelegramCustomerOrderTotals(
+        adminClient,
+        authenticatedCustomerId,
+        authenticatedTelegramUserId,
+        order
+      );
+    } else if (authenticatedAuthUserId) {
+      await findOrCreateCustomer(adminClient, order, authenticatedAuthUserId);
+    }
 
     let telegramStatus = existing?.telegram_notification_status || 'not_configured';
     let telegramError = existing?.telegram_notification_error || null;
-    if (!existing && telegramBotToken && telegramAdminChatId) {
-      try {
-        const itemSummary = (order.items || [])
-          .map((item) => `• ${item.productName} (${item.quantity}x) — ${item.totalPrice} UZS`)
-          .join('\n');
-        const text = [
-          `🛍 *ZAVEN — YANGI BUYURTMA #${displayOrderNumber(order.orderNumber)}*`,
-          `👤 Mijoz: ${order.customerName}`,
-          `📞 Tel: ${order.customerPhone}`,
-          `📍 Manzil: ${order.region}, ${order.address}`,
-          `💳 Toʻlov: ${order.paymentMethodLabel}`,
-          `💰 *Jami: ${order.totalAmount} soʻm*`,
-          `\n📦 *Mahsulotlar:*\n${itemSummary}`,
-        ].join('\n');
-        const form = new FormData();
-        form.append('chat_id', telegramAdminChatId);
-        form.append('caption', text.slice(0, 1020));
-        form.append('parse_mode', 'Markdown');
-        if (receiptBytes && order.paymentReceipt && receiptMime.startsWith('image/')) {
-          form.append(
-            'photo',
-            new Blob([receiptBytes], { type: receiptMime }),
-            receiptName
-          );
-        } else if (receiptBytes && order.paymentReceipt && receiptMime === 'application/pdf') {
-          form.append(
-            'document',
-            new Blob([receiptBytes], { type: receiptMime }),
-            receiptName
-          );
-        } else {
-          form.delete('caption');
-          form.delete('parse_mode');
-          form.append('text', text);
-        }
-        const method = receiptBytes
-          ? receiptMime === 'application/pdf'
-            ? 'sendDocument'
-            : 'sendPhoto'
-          : 'sendMessage';
-        const response = await fetch(
-          `https://api.telegram.org/bot${telegramBotToken}/${method}`,
-          { method: 'POST', body: method === 'sendMessage' ? JSON.stringify({
-            chat_id: telegramAdminChatId,
-            text,
-            parse_mode: 'Markdown',
-          }) : form,
-            ...(method === 'sendMessage'
-              ? { headers: { 'Content-Type': 'application/json' } }
-              : {}),
-          }
-        );
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({}));
-          throw new Error(result.description || `Telegram HTTP ${response.status}`);
-        }
-        telegramStatus = 'sent';
-      } catch (error) {
-        telegramStatus = 'failed';
-        telegramError = error instanceof Error ? error.message : 'Telegram yuborilmadi.';
-      }
-
+    if (existing?.telegram_notification_status !== 'sent') {
+      const notification = await sendOrderTelegramNotification(order, adminClient, {
+        receiptBytes,
+        receiptMime,
+        receiptName,
+      });
+      telegramStatus = notification.status;
+      telegramError = notification.error;
       const { error: notificationUpdateError } = await adminClient
         .from('orders')
         .update({

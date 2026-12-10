@@ -25,9 +25,9 @@ import { supabase } from '../../lib/supabase';
 import { useStore, mapRowToProduct } from '../../context/StoreContext';
 import { useThemeLanguage } from '../../context/ThemeLanguageContext';
 import { ProductCard } from '../../components/product/ProductCard';
+import { ProductImageLightbox } from '../../components/product/ProductImageLightbox';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
-import { Modal } from '../../components/ui/Modal';
 import { ProductImage } from '../../components/ui/ProductImage';
 import { EmptyState } from '../../components/ui/EmptyState';
 import { formatUZS, calculateDiscountPercent } from '../../utils/format';
@@ -85,7 +85,6 @@ export const ProductDetailPage: React.FC = () => {
 
   const [selectedImageIdx, setSelectedImageIdx] = useState<number>(0);
   const [isLightboxOpen, setIsLightboxOpen] = useState<boolean>(false);
-  const [isZoomedInLightbox, setIsZoomedInLightbox] = useState<boolean>(false);
   const [pendingQty, setPendingQty] = useState<number>(1);
 
   const [openSection, setOpenSection] = useState<
@@ -101,7 +100,7 @@ export const ProductDetailPage: React.FC = () => {
     }
     setSelectedImageIdx(0);
     setPendingQty(1);
-    setIsZoomedInLightbox(false);
+    setIsLightboxOpen(false);
     setOpenSection('description');
 
     if (product) {
@@ -285,7 +284,7 @@ export const ProductDetailPage: React.FC = () => {
   const isPlusDisabled = displayedQuantity >= product.stock;
 
   return (
-    <div className="zaven-page-container py-3.5 sm:py-6 pb-20 md:pb-8 space-y-6 sm:space-y-8">
+    <div className="zaven-page-container py-2.5 sm:py-6 pb-28 md:pb-8 space-y-4 sm:space-y-8">
       {/* Requirement #1: Removed "Bosh sahifa > Katalog > ..." breadcrumb row; kept only compact Back action */}
       <div className="flex items-center justify-between">
         <button
@@ -308,11 +307,11 @@ export const ProductDetailPage: React.FC = () => {
       </div>
 
       {/* Primary Product Card */}
-      <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 sm:p-6 lg:p-8 shadow-card">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
+      <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-3 sm:p-6 lg:p-8 shadow-card">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 lg:gap-8 items-start">
           {/* Left Column: Multi-Image Gallery & Evenly Sized Square Thumbnails */}
-          <div className="lg:col-span-6 space-y-3 min-w-0">
-            <div className="relative aspect-square rounded-2xl bg-gray-100 dark:bg-[#1A3028] border border-gray-200 dark:border-[#28453B] overflow-hidden group">
+          <div className="lg:col-span-6 space-y-2 sm:space-y-3 min-w-0">
+            <div className="relative aspect-[4/3] sm:aspect-square rounded-xl sm:rounded-2xl bg-gray-100 dark:bg-[#1A3028] border border-gray-200 dark:border-[#28453B] overflow-hidden group">
               <ProductImage
                 src={currentImage}
                 alt={`${localizedProduct.name} — ${selectedImageIdx + 1}`}
@@ -412,7 +411,7 @@ export const ProductDetailPage: React.FC = () => {
                       aria-selected={isSelected}
                       aria-label={`Rasm ${idx + 1}`}
                       onClick={() => setSelectedImageIdx(idx)}
-                      className={`relative w-16 h-16 sm:w-20 sm:h-20 flex-none aspect-square rounded-xl overflow-hidden border-2 transition-all focus:outline-none ${
+                      className={`relative w-12 h-12 sm:w-20 sm:h-20 flex-none aspect-square rounded-lg sm:rounded-xl overflow-hidden border-2 transition-all focus:outline-none ${
                         isSelected
                           ? 'border-[#C89D54] opacity-100 shadow-sm scale-[1.02]'
                           : 'border-gray-200 dark:border-[#28453B] opacity-65 hover:opacity-100'
@@ -431,7 +430,7 @@ export const ProductDetailPage: React.FC = () => {
           </div>
 
           {/* Right Column: Core Purchase Panel */}
-          <div className="lg:col-span-6 space-y-4 sm:space-y-5 min-w-0">
+          <div className="lg:col-span-6 space-y-3 sm:space-y-5 min-w-0">
             {/* Category Badge Only (Requirement #2: Removed "Taxminan 10–25 kun" badge from product detail page) */}
             {category && localizedCategory && (
               <div>
@@ -444,19 +443,19 @@ export const ProductDetailPage: React.FC = () => {
             )}
 
             <div className="space-y-1.5">
-              <h1 className="text-lg sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 leading-snug break-words">
+              <h1 className="text-base sm:text-2xl font-extrabold text-gray-900 dark:text-gray-100 leading-snug break-words">
                 {localizedProduct.name}
               </h1>
-              <p className="text-xs sm:text-sm text-gray-600 dark:text-gray-300 leading-relaxed break-words">
+              <p className="text-[11px] sm:text-sm text-gray-600 dark:text-gray-300 leading-relaxed break-words">
                 {localizedProduct.shortDescription}
               </p>
             </div>
 
             {/* Requirement #4: Price Block + Exact Remaining Stock Quantity ("Omborda: 19 dona") */}
-            <div className="p-4 rounded-2xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] flex flex-wrap items-center justify-between gap-3">
+            <div className="p-3 sm:p-4 rounded-xl sm:rounded-2xl bg-[#F8F9FA] dark:bg-[#162923] border border-gray-200 dark:border-[#28453B] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
               <div>
                 <div className="flex flex-wrap items-baseline gap-2.5">
-                  <span className="text-2xl sm:text-3xl font-extrabold text-brand-green">
+                  <span className="text-xl sm:text-3xl font-extrabold text-brand-green">
                     {formatUZS(effectivePrice)}
                   </span>
                   {product.salePrice && (
@@ -480,7 +479,7 @@ export const ProductDetailPage: React.FC = () => {
                     {t('product.outOfStockShort')}
                   </Badge>
                 ) : (
-                  <Badge variant="success" size="md">
+                  <Badge variant="success" size="sm">
                     <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
                     {t('product.stockPrefix')} {product.stock}{' '}
                     {t('product.units')}
@@ -492,9 +491,9 @@ export const ProductDetailPage: React.FC = () => {
             {/* Requirements #6 & #7: Synchronized Quantity Control + Single Non-Competing Purchase Action */}
             <div ref={purchaseActionsRef} className="pt-1">
               {!isOutOfStock ? (
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3">
                   {/* Unified Quantity Stepper */}
-                  <div className="flex items-center justify-between sm:justify-start border border-gray-300 dark:border-[#2F5246] rounded-xl bg-white dark:bg-[#0D1915] px-3 py-1.5 shrink-0">
+                  <div className="flex items-center justify-between sm:justify-start border border-gray-300 dark:border-[#2F5246] rounded-xl bg-white dark:bg-[#0D1915] px-2.5 py-1 sm:px-3 sm:py-1.5 shrink-0">
                     <span className="text-xs font-semibold text-gray-600 dark:text-gray-300 sm:hidden mr-3">
                       {t('product.quantityLabel')}
                     </span>
@@ -503,7 +502,7 @@ export const ProductDetailPage: React.FC = () => {
                         type="button"
                         onClick={handleDecreaseQuantity}
                         disabled={isMinusDisabled}
-                        className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-[#162923] hover:bg-gray-200 disabled:opacity-40 flex items-center justify-center text-gray-800 dark:text-gray-100 font-bold transition-colors"
+                        className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-gray-100 dark:bg-[#162923] hover:bg-gray-200 disabled:opacity-40 flex items-center justify-center text-gray-800 dark:text-gray-100 font-bold transition-colors"
                         aria-label={
                           isInCart && quantityInCart === 1
                             ? 'Mahsulotni savatdan olib tashlash / Remove from cart'
@@ -519,7 +518,7 @@ export const ProductDetailPage: React.FC = () => {
                         type="button"
                         onClick={handleIncreaseQuantity}
                         disabled={isPlusDisabled}
-                        className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-[#162923] hover:bg-gray-200 disabled:opacity-40 flex items-center justify-center text-gray-800 dark:text-gray-100 font-bold transition-colors"
+                        className="w-9 h-9 sm:w-10 sm:h-10 rounded-lg bg-gray-100 dark:bg-[#162923] hover:bg-gray-200 disabled:opacity-40 flex items-center justify-center text-gray-800 dark:text-gray-100 font-bold transition-colors"
                         aria-label="Miqdorni oshirish / Increase quantity"
                       >
                         <Plus className="w-4 h-4" />
@@ -532,7 +531,8 @@ export const ProductDetailPage: React.FC = () => {
                     <Button
                       type="button"
                       variant="gold"
-                      size="lg"
+                      size="md"
+                      className="sm:!min-h-[48px] sm:!px-6 sm:!py-3 sm:!text-base"
                       fullWidth
                       leftIcon={<ShoppingBag className="w-5 h-5" />}
                       rightIcon={<ChevronRight className="w-4 h-4" />}
@@ -545,7 +545,8 @@ export const ProductDetailPage: React.FC = () => {
                     <Button
                       type="button"
                       variant="primary"
-                      size="lg"
+                      size="md"
+                      className="sm:!min-h-[48px] sm:!px-6 sm:!py-3 sm:!text-base"
                       fullWidth
                       leftIcon={
                         <ShoppingBag className="w-5 h-5 text-[#C89D54]" />
@@ -558,7 +559,7 @@ export const ProductDetailPage: React.FC = () => {
                   )}
                 </div>
               ) : (
-                <Button variant="outline" size="lg" fullWidth disabled>
+                <Button variant="outline" size="md" fullWidth disabled className="sm:!min-h-[48px] sm:!px-6 sm:!py-3 sm:!text-base">
                   {t('product.outOfStock')}
                 </Button>
               )}
@@ -571,7 +572,7 @@ export const ProductDetailPage: React.FC = () => {
                   type="button"
                   onClick={() => toggleAccordion('description')}
                   aria-expanded={openSection === 'description'}
-                  className="w-full py-3.5 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-extrabold text-gray-900 dark:text-gray-100"
+                  className="w-full py-2.5 sm:py-3.5 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-extrabold text-gray-900 dark:text-gray-100"
                 >
                   <span className="flex items-center gap-2">
                     <FileText className="w-4 h-4 text-brand-green shrink-0" />
@@ -585,7 +586,7 @@ export const ProductDetailPage: React.FC = () => {
                 </button>
 
                 {openSection === 'description' && (
-                  <div className="pb-4 space-y-3.5 text-xs sm:text-sm text-gray-700 dark:text-gray-300">
+                  <div className="pb-3 sm:pb-4 space-y-2.5 sm:space-y-3.5 text-xs sm:text-sm text-gray-700 dark:text-gray-300">
                     <p className="leading-relaxed break-words">
                       {localizedProduct.description}
                     </p>
@@ -633,7 +634,7 @@ export const ProductDetailPage: React.FC = () => {
                   type="button"
                   onClick={() => toggleAccordion('specs')}
                   aria-expanded={openSection === 'specs'}
-                  className="w-full py-3.5 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-extrabold text-gray-900 dark:text-gray-100"
+                  className="w-full py-2.5 sm:py-3.5 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-extrabold text-gray-900 dark:text-gray-100"
                 >
                   <span className="flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-brand-green shrink-0" />
@@ -692,7 +693,7 @@ export const ProductDetailPage: React.FC = () => {
                     type="button"
                     onClick={() => toggleAccordion('delivery')}
                     aria-expanded={openSection === 'delivery'}
-                    className="w-full py-3.5 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-extrabold text-gray-900 dark:text-gray-100"
+                    className="w-full py-2.5 sm:py-3.5 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-extrabold text-gray-900 dark:text-gray-100"
                   >
                     <span className="flex items-center gap-2">
                       <Truck className="w-4 h-4 text-brand-green shrink-0" />
@@ -782,7 +783,7 @@ export const ProductDetailPage: React.FC = () => {
       {/* Sticky Bottom Purchase Bar on Mobile */}
       {showStickyMobileBar && (
         <div
-          className="md:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-30 bg-white dark:bg-[#12211C] border-t border-gray-200 dark:border-[#28453B] px-4 py-2 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
+          className="md:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-0 right-0 z-30 bg-white dark:bg-[#12211C] border-t border-gray-200 dark:border-[#28453B] px-3 py-1.5 shadow-[0_-4px_12px_rgba(0,0,0,0.08)]"
           role="region"
           aria-label={localizedProduct.name}
         >
@@ -855,46 +856,16 @@ export const ProductDetailPage: React.FC = () => {
         </div>
       )}
 
-      {/* Lightbox Modal */}
-      <Modal
+      {/* Viewport-safe product image viewer */}
+      <ProductImageLightbox
         isOpen={isLightboxOpen}
-        onClose={() => {
-          setIsLightboxOpen(false);
-          setIsZoomedInLightbox(false);
-        }}
-        title={localizedProduct.name}
-        maxWidth="2xl"
-        footer={
-          <div className="w-full flex items-center justify-between">
-            <span className="text-xs text-gray-500">
-              {selectedImageIdx + 1} / {images.length}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setIsLightboxOpen(false);
-                setIsZoomedInLightbox(false);
-              }}
-            >
-              {t('product.close')}
-            </Button>
-          </div>
-        }
-      >
-        <div className="relative rounded-xl overflow-hidden bg-gray-100 border border-gray-200 flex items-center justify-center max-h-[65vh]">
-          <ProductImage
-            src={currentImage}
-            alt={localizedProduct.name}
-            onClick={() => setIsZoomedInLightbox((prev) => !prev)}
-            className={`max-h-[60vh] w-auto object-contain transition-transform duration-300 ${
-              isZoomedInLightbox
-                ? 'scale-125 cursor-zoom-out'
-                : 'scale-100 cursor-zoom-in'
-            }`}
-          />
-        </div>
-      </Modal>
+        images={images}
+        activeIndex={selectedImageIdx}
+        productName={localizedProduct.name}
+        closeLabel={t('product.close')}
+        onSelectIndex={setSelectedImageIdx}
+        onClose={() => setIsLightboxOpen(false)}
+      />
     </div>
   );
 };

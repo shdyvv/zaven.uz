@@ -134,7 +134,7 @@ export const AdminTopbar: React.FC<AdminTopbarProps> = ({
                 setIsSearchOpen(true);
               }}
               placeholder={t('admin.searchPlaceholder')}
-              className="w-full h-10 pl-10 pr-8 rounded-xl border border-gray-300 bg-surface-page focus:bg-white text-xs sm:text-sm text-gray-900 placeholder-gray-400 focus:border-brand-green focus:outline-none"
+              className="w-full h-10 pl-10 pr-8 rounded-xl border border-gray-300 bg-surface-subtle focus:bg-surface-input text-xs sm:text-sm text-gray-900 placeholder-[#4E6258] focus:border-brand-green focus:outline-none dark:bg-[#0D1915] dark:focus:bg-[#0D1915]"
             />
             {searchQuery && (
               <button
