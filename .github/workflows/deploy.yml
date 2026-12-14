@@ -119,14 +119,14 @@ jobs:
             exit 1
           fi
 
-          supabase secrets set "OWNER_ALLOWED_EMAIL=$VITE_OWNER_EMAIL"
+          supabase secrets set --yes "OWNER_ALLOWED_EMAIL=$VITE_OWNER_EMAIL"
 
           if [[ -n "$TELEGRAM_BOT_TOKEN" || -n "$TELEGRAM_ADMIN_CHAT_ID" ]]; then
             if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_ADMIN_CHAT_ID" ]]; then
               echo "::error::Set both Telegram secrets, or leave both unset."
               exit 1
             fi
-            supabase secrets set \
+            supabase secrets set --yes \
               "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN" \
               "TELEGRAM_ADMIN_CHAT_ID=$TELEGRAM_ADMIN_CHAT_ID"
           fi
@@ -145,7 +145,7 @@ jobs:
             [[ -z "$TELEGRAM_BOT_ADMIN_IDS" ]] || TELEGRAM_SECRETS+=("TELEGRAM_BOT_ADMIN_IDS=$TELEGRAM_BOT_ADMIN_IDS")
             [[ -z "$TELEGRAM_WELCOME_STICKER_ID" ]] || TELEGRAM_SECRETS+=("TELEGRAM_WELCOME_STICKER_ID=$TELEGRAM_WELCOME_STICKER_ID")
             [[ -z "$TELEGRAM_SUCCESS_STICKER_ID" ]] || TELEGRAM_SECRETS+=("TELEGRAM_SUCCESS_STICKER_ID=$TELEGRAM_SUCCESS_STICKER_ID")
-            supabase secrets set "${TELEGRAM_SECRETS[@]}"
+            supabase secrets set --yes "${TELEGRAM_SECRETS[@]}"
           fi
       - name: Deploy admin-owner-guard Edge Function
         run: supabase functions deploy admin-owner-guard --project-ref "$SUPABASE_PROJECT_ID"
