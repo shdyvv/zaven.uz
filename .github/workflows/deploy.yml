@@ -155,3 +155,6 @@ jobs:
 
       - name: Deploy telegram-bot-webhook Edge Function
         run: supabase functions deploy telegram-bot-webhook --project-ref "$SUPABASE_PROJECT_ID"
+
+      - name: Deploy telegram-daily-report Edge Function
+        run: supabase functions deploy telegram-daily-report --project-ref "$SUPABASE_PROJECT_ID"

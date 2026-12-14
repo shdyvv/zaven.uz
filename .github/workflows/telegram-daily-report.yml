@@ -1,0 +1,33 @@
+name: ZAVEN Daily Telegram Report
+
+on:
+  schedule:
+    - cron: '0 16 * * *' # 21:00 Asia/Tashkent
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send daily report to the owner
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SUPABASE_URL" || -z "$SUPABASE_SERVICE_ROLE_KEY" || -z "$TELEGRAM_WEBHOOK_SECRET" ]]; then
+            echo "::error::Required Supabase and Telegram secrets are missing."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            "$SUPABASE_URL/functions/v1/telegram-daily-report" \
+            -X POST \
+            -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "x-report-secret: $TELEGRAM_WEBHOOK_SECRET" \
+            -H "Content-Type: application/json" \
+            --data '{}'
