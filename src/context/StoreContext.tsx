@@ -740,6 +740,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadFavoritesForKey(getFavoritesStorageKey(initialFavoriteOwner))
   );
+  const favoriteMutationVersionRef = useRef(0);
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(
     Array.isArray(savedState?.recentlyViewedIds)
       ? savedState.recentlyViewedIds
@@ -1834,6 +1835,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const favoriteSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const toggleFavorite = useCallback((productId: string) => {
+    const mutationVersion = favoriteMutationVersionRef.current + 1;
+    favoriteMutationVersionRef.current = mutationVersion;
     const next = favoriteIds.includes(productId)
       ? favoriteIds.filter((id) => id !== productId)
       : [productId, ...favoriteIds];
@@ -1862,6 +1865,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
             if (!result.ok) {
               throw new Error(result.error || 'Istaklar serverga saqlanmadi.');
             }
+            if (favoriteMutationVersionRef.current === mutationVersion) {
+              setFavoriteIds(next);
+              saveFavoritesForCustomer(currentCustomer, next);
+            }
           })
           .catch((error) => {
             console.error('Telegram favorites sync failed:', error);
@@ -1871,6 +1878,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [currentCustomer, favoriteIds, restoreTelegramMiniAppSession]);
 
   const clearFavorites = useCallback(() => {
+    const mutationVersion = favoriteMutationVersionRef.current + 1;
+    favoriteMutationVersionRef.current = mutationVersion;
     setFavoriteIds([]);
     saveFavoritesForCustomer(currentCustomer, []);
     if (currentCustomer?.telegramVerified && !currentCustomer.authUserId) {
@@ -1893,6 +1902,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
               }
             }
             if (!result.ok) throw new Error(result.error || 'Istaklar serverga saqlanmadi.');
+            if (favoriteMutationVersionRef.current === mutationVersion) {
+              setFavoriteIds([]);
+              saveFavoritesForCustomer(currentCustomer, []);
+            }
           })
           .catch((error) => console.error('Telegram favorites sync failed:', error));
       }
