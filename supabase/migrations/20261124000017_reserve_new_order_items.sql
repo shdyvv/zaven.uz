@@ -1,6 +1,6 @@
 -- AFTER INSERT runs only for the winning unique order number. Any error
 -- rolls back the order, all inventory changes and the corresponding logs.
-create function public.reserve_new_order_items()
+create or replace function public.reserve_new_order_items()
 returns trigger language plpgsql security invoker set search_path = '' as $$
 declare
   line jsonb;
@@ -100,5 +100,6 @@ begin
 end;
 $$;
 revoke all on function public.reserve_new_order_items() from public;
+drop trigger if exists reserve_new_order_items on public.orders;
 create trigger reserve_new_order_items after insert on public.orders
 for each row execute function public.reserve_new_order_items();
