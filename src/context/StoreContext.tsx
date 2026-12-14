@@ -558,6 +558,9 @@ function mapRowToCustomer(row: Record<string, unknown>): Customer {
     telegramUsername: row.telegram_username
       ? String(row.telegram_username)
       : undefined,
+    favoriteProductIds: Array.isArray(row.favorite_product_ids)
+      ? row.favorite_product_ids.filter((id): id is string => typeof id === 'string')
+      : [],
     addresses: Array.isArray(row.addresses)
       ? (row.addresses as Customer['addresses'])
       : [],
@@ -585,6 +588,7 @@ function mapCustomerToRow(cust: Customer) {
     telegram_user_id: cust.telegramUserId ?? null,
     telegram_verified: Boolean(cust.telegramVerified),
     telegram_username: cust.telegramUsername || null,
+    favorite_product_ids: cust.favoriteProductIds || [],
     addresses: cust.addresses,
     order_count: cust.orderCount,
     total_spent: Math.round(cust.totalSpent),
@@ -736,6 +740,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadFavoritesForKey(getFavoritesStorageKey(initialFavoriteOwner))
   );
+  const favoriteMutationVersionRef = useRef(0);
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(
     Array.isArray(savedState?.recentlyViewedIds)
       ? savedState.recentlyViewedIds
@@ -1212,6 +1217,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         setCustomerAuthError(null);
         setCustomerProfileSyncError(null);
         setCurrentCustomer(mappedCustomer);
+        setFavoriteIds(mappedCustomer.favoriteProductIds || []);
+        saveFavoritesForCustomer(mappedCustomer, mappedCustomer.favoriteProductIds || []);
         setOrders(mappedOrders);
         return { ok: true };
       }
@@ -1249,6 +1256,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     setCustomerAuthError(null);
     setCustomerProfileSyncError(null);
     setCurrentCustomer(mappedCustomer);
+    setFavoriteIds(mappedCustomer.favoriteProductIds || []);
+    saveFavoritesForCustomer(mappedCustomer, mappedCustomer.favoriteProductIds || []);
     setOrders(mappedOrders);
     return { ok: true };
   }, []);
@@ -1824,21 +1833,84 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clearCart = () => setCart([]);
 
+  const favoriteSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
   const toggleFavorite = useCallback((productId: string) => {
-    setFavoriteIds((prev) => {
-      const exists = prev.includes(productId);
-      const next = exists
-        ? prev.filter((id) => id !== productId)
-        : [productId, ...prev];
-      saveFavoritesForCustomer(currentCustomer, next);
-      return next;
-    });
-  }, [currentCustomer]);
+    const mutationVersion = favoriteMutationVersionRef.current + 1;
+    favoriteMutationVersionRef.current = mutationVersion;
+    const next = favoriteIds.includes(productId)
+      ? favoriteIds.filter((id) => id !== productId)
+      : [productId, ...favoriteIds];
+    setFavoriteIds(next);
+    saveFavoritesForCustomer(currentCustomer, next);
+
+    if (currentCustomer?.telegramVerified && !currentCustomer.authUserId) {
+      const sessionToken =
+        telegramSessionTokenRef.current || getStoredTelegramSession()?.token || '';
+      if (sessionToken) {
+        favoriteSyncQueueRef.current = favoriteSyncQueueRef.current
+          .catch(() => undefined)
+          .then(async () => {
+            let result = await updateTelegramMiniAppProfile(sessionToken, {
+              favoriteProductIds: next,
+            });
+            if (!result.ok) {
+              const refreshed = await restoreTelegramMiniAppSession();
+              const refreshedToken = telegramSessionTokenRef.current;
+              if (refreshed.ok && refreshedToken) {
+                result = await updateTelegramMiniAppProfile(refreshedToken, {
+                  favoriteProductIds: next,
+                });
+              }
+            }
+            if (!result.ok) {
+              throw new Error(result.error || 'Istaklar serverga saqlanmadi.');
+            }
+            if (favoriteMutationVersionRef.current === mutationVersion) {
+              setFavoriteIds(next);
+              saveFavoritesForCustomer(currentCustomer, next);
+            }
+          })
+          .catch((error) => {
+            console.error('Telegram favorites sync failed:', error);
+          });
+      }
+    }
+  }, [currentCustomer, favoriteIds, restoreTelegramMiniAppSession]);
 
   const clearFavorites = useCallback(() => {
+    const mutationVersion = favoriteMutationVersionRef.current + 1;
+    favoriteMutationVersionRef.current = mutationVersion;
     setFavoriteIds([]);
     saveFavoritesForCustomer(currentCustomer, []);
-  }, [currentCustomer]);
+    if (currentCustomer?.telegramVerified && !currentCustomer.authUserId) {
+      const sessionToken =
+        telegramSessionTokenRef.current || getStoredTelegramSession()?.token || '';
+      if (sessionToken) {
+        favoriteSyncQueueRef.current = favoriteSyncQueueRef.current
+          .catch(() => undefined)
+          .then(async () => {
+            let result = await updateTelegramMiniAppProfile(sessionToken, {
+              favoriteProductIds: [],
+            });
+            if (!result.ok) {
+              const refreshed = await restoreTelegramMiniAppSession();
+              const refreshedToken = telegramSessionTokenRef.current;
+              if (refreshed.ok && refreshedToken) {
+                result = await updateTelegramMiniAppProfile(refreshedToken, {
+                  favoriteProductIds: [],
+                });
+              }
+            }
+            if (!result.ok) throw new Error(result.error || 'Istaklar serverga saqlanmadi.');
+            if (favoriteMutationVersionRef.current === mutationVersion) {
+              setFavoriteIds([]);
+              saveFavoritesForCustomer(currentCustomer, []);
+            }
+          })
+          .catch((error) => console.error('Telegram favorites sync failed:', error));
+      }
+    }
+  }, [currentCustomer, restoreTelegramMiniAppSession]);
 
   const recordRecentlyViewed = (productId: string) => {
     setRecentlyViewedIds((prev) => {

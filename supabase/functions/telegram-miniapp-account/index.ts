@@ -190,6 +190,25 @@ Deno.serve(async (req) => {
       patch.addresses = sanitized;
     }
 
+    if (updates.favoriteProductIds !== undefined) {
+      if (
+        !Array.isArray(updates.favoriteProductIds) ||
+        updates.favoriteProductIds.length > 500 ||
+        updates.favoriteProductIds.some(
+          (id) => typeof id !== 'string' || !id.trim() || id.trim().length > 128
+        )
+      ) {
+        return jsonResponse(
+          { ok: false, error: 'Istaklar ro‘yxati noto‘g‘ri formatda.' },
+          400,
+          corsHeaders
+        );
+      }
+      patch.favorite_product_ids = [...new Set(
+        (updates.favoriteProductIds as string[]).map((id) => id.trim())
+      )];
+    }
+
     if (Object.keys(patch).length === 0) {
       return jsonResponse({ ok: true, customer: customerRow }, 200, corsHeaders);
     }

@@ -468,12 +468,6 @@ export const CartCheckoutPage: React.FC = () => {
         currentCustomer.addresses[0];
       if (!defaultAddr) return;
 
-      // Telegram identity details are read-only; each order starts with fresh recipient/address fields.
-      if (currentCustomer.telegramVerified && !hasSavedCheckoutDraftRef.current) {
-        hasInitializedSavedAddressRef.current = true;
-        return;
-      }
-
       const currentSelectedId = selectedSavedAddressIdRef.current;
       const selectedAddressStillExists = currentCustomer.addresses.some(
         (address) => address.id === currentSelectedId

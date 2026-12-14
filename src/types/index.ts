@@ -187,6 +187,7 @@ export interface Customer {
   telegramVerified?: boolean;
   telegramPhotoUrl?: string;
   telegramUsername?: string;
+  favoriteProductIds?: string[];
   addresses: CustomerAddress[];
   orderCount: number;
   totalSpent: number;
