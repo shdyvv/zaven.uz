@@ -31,6 +31,8 @@ as $$
 $$;
 
 -- Only the verified owner can read the allowlist row
+drop policy if exists "owner_can_read_allowlist" on public.owner_allowlist;
+
 create policy "owner_can_read_allowlist"
   on public.owner_allowlist
   for select
@@ -52,11 +54,15 @@ create table if not exists public.categories (
 
 alter table public.categories enable row level security;
 
+drop policy if exists "public_read_active_categories" on public.categories;
+
 create policy "public_read_active_categories"
   on public.categories
   for select
   to anon, authenticated
   using (is_active = true or public.is_store_owner());
+
+drop policy if exists "owner_manage_categories" on public.categories;
 
 create policy "owner_manage_categories"
   on public.categories
@@ -95,11 +101,15 @@ create table if not exists public.products (
 alter table public.products enable row level security;
 
 -- Public visitors can read only active or out_of_stock products; hidden/archived are owner-only
+drop policy if exists "public_read_visible_products" on public.products;
+
 create policy "public_read_visible_products"
   on public.products
   for select
   to anon, authenticated
   using (status in ('active', 'out_of_stock') or public.is_store_owner());
+
+drop policy if exists "owner_manage_products" on public.products;
 
 create policy "owner_manage_products"
   on public.products
@@ -142,11 +152,15 @@ alter table public.orders enable row level security;
 
 -- Anonymous and regular customers CANNOT read, update, or delete orders directly.
 -- Order creation happens through a validated Edge Function or controlled insert policy.
+drop policy if exists "public_can_insert_order_only" on public.orders;
+
 create policy "public_can_insert_order_only"
   on public.orders
   for insert
   to anon, authenticated
   with check (status = 'new');
+
+drop policy if exists "owner_full_access_orders" on public.orders;
 
 create policy "owner_full_access_orders"
   on public.orders
@@ -170,6 +184,8 @@ create table if not exists public.customers (
 
 alter table public.customers enable row level security;
 
+drop policy if exists "owner_only_customers" on public.customers;
+
 create policy "owner_only_customers"
   on public.customers
   for all
@@ -190,11 +206,15 @@ create table if not exists public.inquiries (
 
 alter table public.inquiries enable row level security;
 
+drop policy if exists "public_submit_inquiry" on public.inquiries;
+
 create policy "public_submit_inquiry"
   on public.inquiries
   for insert
   to anon, authenticated
   with check (status = 'unread');
+
+drop policy if exists "owner_manage_inquiries" on public.inquiries;
 
 create policy "owner_manage_inquiries"
   on public.inquiries
@@ -219,6 +239,8 @@ create table if not exists public.stock_logs (
 
 alter table public.stock_logs enable row level security;
 
+drop policy if exists "owner_only_stock_logs" on public.stock_logs;
+
 create policy "owner_only_stock_logs"
   on public.stock_logs
   for all
@@ -234,11 +256,15 @@ create table if not exists public.store_settings (
 
 alter table public.store_settings enable row level security;
 
+drop policy if exists "public_read_store_settings" on public.store_settings;
+
 create policy "public_read_store_settings"
   on public.store_settings
   for select
   to anon, authenticated
   using (true);
+
+drop policy if exists "owner_update_store_settings" on public.store_settings;
 
 create policy "owner_update_store_settings"
   on public.store_settings
@@ -251,6 +277,8 @@ create policy "owner_update_store_settings"
 insert into storage.buckets (id, name, public)
 values ('payment-receipts', 'payment-receipts', false)
 on conflict (id) do nothing;
+
+drop policy if exists "owner_read_all_receipts" on storage.objects;
 
 create policy "owner_read_all_receipts"
   on storage.objects
