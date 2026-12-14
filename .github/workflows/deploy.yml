@@ -100,7 +100,7 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Push PostgreSQL Migrations (RLS & Schema)
-        run: supabase db push --remote
+        run: supabase db push --remote --yes
 
       - name: Sync Server-Only Edge Function Secrets
         env:
