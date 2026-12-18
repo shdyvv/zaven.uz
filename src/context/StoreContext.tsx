@@ -252,20 +252,56 @@ const isPasswordRecoveryActive = (): boolean => {
   }
 };
 
-const getFavoritesStorageKey = (customer: Customer | null | undefined) =>
+const getLegacyFavoritesStorageKey = (customer: Customer | null | undefined) =>
   `${FAVORITES_STORAGE_PREFIX}${customer?.authUserId || customer?.id || 'guest'}`;
+const getFavoritesStorageKey = (customer: Customer | null | undefined) => {
+  const stableTelegramOwner =
+    customer?.telegramVerified && customer.telegramUserId
+      ? `telegram-${customer.telegramUserId}`
+      : null;
+  return `${FAVORITES_STORAGE_PREFIX}${customer?.authUserId || stableTelegramOwner || customer?.id || 'guest'}`;
+};
 const getCartStorageKey = (customer: Customer | null | undefined) =>
   `${CART_STORAGE_PREFIX}${customer?.authUserId || customer?.id || 'guest'}`;
 
-const loadFavoritesForKey = (key: string): string[] => {
+const parseFavoriteIds = (saved: string | null): string[] | null => {
+  if (saved === null) return null;
   try {
-    const saved = localStorage.getItem(key);
-    const parsed: unknown = saved ? JSON.parse(saved) : [];
+    const parsed: unknown = JSON.parse(saved);
     return Array.isArray(parsed)
       ? parsed.filter((id): id is string => typeof id === 'string')
       : [];
   } catch {
     return [];
+  }
+};
+
+const loadFavoritesForKey = (key: string): string[] => {
+  try {
+    return parseFavoriteIds(localStorage.getItem(key)) || [];
+  } catch {
+    return [];
+  }
+};
+
+const loadFavoritesForCustomer = (
+  customer: Customer | null | undefined
+): string[] | null => {
+  const key = getFavoritesStorageKey(customer);
+  try {
+    const saved = parseFavoriteIds(localStorage.getItem(key));
+    if (saved !== null) return saved;
+
+    // Move existing Mini App favorites from the old database-row key to the
+    // stable Telegram user key so they survive profile/session restoration.
+    const legacyKey = getLegacyFavoritesStorageKey(customer);
+    if (legacyKey === key) return null;
+    const legacyFavorites = parseFavoriteIds(localStorage.getItem(legacyKey));
+    if (legacyFavorites === null) return null;
+    localStorage.setItem(key, JSON.stringify(legacyFavorites));
+    return legacyFavorites;
+  } catch {
+    return null;
   }
 };
 
@@ -738,7 +774,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     })()
   );
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
-    loadFavoritesForKey(getFavoritesStorageKey(initialFavoriteOwner))
+    loadFavoritesForCustomer(initialFavoriteOwner) || []
   );
   const favoriteMutationVersionRef = useRef(0);
   const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(
@@ -798,8 +834,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
   useEffect(() => {
     if (favoriteOwnerKeyRef.current === favoriteOwnerKey) return;
     favoriteOwnerKeyRef.current = favoriteOwnerKey;
-    setFavoriteIds(loadFavoritesForKey(favoriteOwnerKey));
-  }, [favoriteOwnerKey]);
+    setFavoriteIds(loadFavoritesForCustomer(currentCustomer) || []);
+  }, [favoriteOwnerKey, currentCustomer]);
 
   useEffect(() => {
     const previousCartOwnerKey = cartOwnerKeyRef.current;
@@ -1207,6 +1243,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
           ...mapRowToCustomer(accountRes.customer),
           telegramPhotoUrl: stored.photoUrl || undefined,
         };
+        const restoredFavoriteIds =
+          loadFavoritesForCustomer(mappedCustomer) ??
+          mappedCustomer.favoriteProductIds ?? [];
         const mappedOrders = (accountRes.orders || []).map((row) => mapRowToOrder(row));
         telegramSessionTokenRef.current = stored.token;
         if (getCartStorageKey(mappedCustomer) !== cartOwnerKeyRef.current) {
@@ -1217,8 +1256,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
         setCustomerAuthError(null);
         setCustomerProfileSyncError(null);
         setCurrentCustomer(mappedCustomer);
-        setFavoriteIds(mappedCustomer.favoriteProductIds || []);
-        saveFavoritesForCustomer(mappedCustomer, mappedCustomer.favoriteProductIds || []);
+        setFavoriteIds(restoredFavoriteIds);
+        saveFavoritesForCustomer(mappedCustomer, restoredFavoriteIds);
         setOrders(mappedOrders);
         return { ok: true };
       }
@@ -1246,6 +1285,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       ...mapRowToCustomer(verified.customer),
       telegramPhotoUrl: verified.telegramUser?.photoUrl || undefined,
     };
+    const restoredFavoriteIds =
+      loadFavoritesForCustomer(mappedCustomer) ??
+      mappedCustomer.favoriteProductIds ?? [];
     const mappedOrders = (verified.orders || []).map((row) => mapRowToOrder(row));
     telegramSessionTokenRef.current = verified.sessionToken;
     if (getCartStorageKey(mappedCustomer) !== cartOwnerKeyRef.current) {
@@ -1256,8 +1298,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     setCustomerAuthError(null);
     setCustomerProfileSyncError(null);
     setCurrentCustomer(mappedCustomer);
-    setFavoriteIds(mappedCustomer.favoriteProductIds || []);
-    saveFavoritesForCustomer(mappedCustomer, mappedCustomer.favoriteProductIds || []);
+    setFavoriteIds(restoredFavoriteIds);
+    saveFavoritesForCustomer(mappedCustomer, restoredFavoriteIds);
     setOrders(mappedOrders);
     return { ok: true };
   }, []);

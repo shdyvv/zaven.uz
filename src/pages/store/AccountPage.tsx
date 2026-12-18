@@ -960,14 +960,6 @@ export const AccountPage: React.FC = () => {
                       <div className="flex items-center justify-end gap-1 border-t border-gray-200/80 pt-1.5 text-xs dark:border-[#28453B]">
                         <button
                           type="button"
-                          onClick={() => handleOpenAddressModal(addr)}
-                          aria-label={`${addr.title} manzilini tahrirlash`}
-                          className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2 font-semibold text-brand-green transition-colors hover:bg-emerald-50 dark:hover:bg-[#1A332A]"
-                        >
-                          <Edit3 className="w-4 h-4" /> Tahrirlash
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => handleDeleteAddress(addr.id)}
                           disabled={Boolean(deletingAddressId)}
                           aria-label={`${addr.title} manzilini o‘chirish`}
