@@ -82,38 +82,39 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-6"
+      className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden overscroll-contain px-3 py-3 sm:px-4 sm:py-4"
       style={
         visualViewportBounds
           ? {
               top: `${visualViewportBounds.offsetTop}px`,
               bottom: 'auto',
               height: `${visualViewportBounds.height}px`,
+              paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
             }
-          : undefined
+          : {
+              paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+              paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+            }
       }
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="modal-title"
     >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-gray-950/80 backdrop-blur-[2px] transition-opacity"
+        className="absolute inset-0 bg-gray-950/80 backdrop-blur-[2px] transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
 
       {/* Dialog Box — Constrained to visible screen space with safe-area padding */}
       <div
-        className={`zaven-modal-dialog relative my-auto flex w-full min-w-0 min-h-0 flex-col ${maxWidthClass} max-h-[calc(100vh-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C] z-10`}
-        style={(() => {
-          const viewportHeight = visualViewportBounds
-            ? `calc(${visualViewportBounds.height}px - max(1rem, env(safe-area-inset-top, 0px)) - max(1rem, env(safe-area-inset-bottom, 0px)) - 1rem)`
-            : 'calc(100dvh - 2rem)';
-          return fillViewport
-            ? { height: viewportHeight, maxHeight: viewportHeight }
-            : { maxHeight: viewportHeight };
-        })()}
+        className={`zaven-modal-dialog relative z-10 flex w-full min-w-0 min-h-0 flex-col ${maxWidthClass} max-h-full overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-[#2F5246] dark:bg-[#12211C]`}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+        style={{
+          height: fillViewport ? '100%' : undefined,
+          maxHeight: '100%',
+        }}
       >
         {/* Sticky Header */}
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-b border-gray-200 dark:border-[#28453B] flex items-center justify-between gap-3 shrink-0">

@@ -51,7 +51,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
       alt={alt}
       onClick={onClick}
       onError={() => setHasError(true)}
-      className={className}
+      className={`block ${className}`}
       {...rest}
     />
   );

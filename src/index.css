@@ -189,10 +189,12 @@ body.zaven-modal-open .zaven-desktop-cart {
   padding-right: 1rem;
 }
 
-/* Telegram's desktop Mini App window is often wider than a phone viewport.
-   Keep the shop column compact there; narrow phone widths remain full-width. */
-html.telegram-miniapp .telegram-miniapp-content .zaven-page-container {
-  max-width: 25rem;
+/* Keep Telegram's narrow phone window compact, but let desktop Mini App pages
+   use the full store width so product grids do not collapse into thin columns. */
+@media (max-width: 639px) {
+  html.telegram-miniapp .telegram-miniapp-content .zaven-page-container {
+    max-width: 22rem;
+  }
 }
 
 .checkout-page :is(h1, h2, h3, form, section, label, input, textarea, select, button, [tabindex], [data-checkout-section]) {
