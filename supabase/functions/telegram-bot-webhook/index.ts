@@ -714,7 +714,7 @@ const handleAdminCallback = async (
     await answerCallback(callbackId, 'Adminlar ro‘yxatini faqat asosiy admin ko‘ra oladi.', true);
     return;
   }
-  await answerCallback(callbackId);
+  const acknowledgement = answerCallback(callbackId);
   try {
     if (data === 'adm:home') return await sendAdminMenu(chatId, messageId, isRootBotAdmin(adminId));
     if (data === 'adm:broadcast') return await handleBroadcastCallback('adm:broadcast:start', chatId, adminId, supabaseAdmin);
@@ -768,6 +768,8 @@ const handleAdminCallback = async (
       chat_id: chatId,
       text: `Amal bajarilmadi: ${details.slice(0, 500)}${details.length > 500 ? '…' : ''}`,
     });
+  } finally {
+    await acknowledgement;
   }
 };
 
@@ -1089,18 +1091,18 @@ Deno.serve(async (req) => {
         web_app: { url: MINI_APP_URL },
       },
     });
-    const { error: trackingError } = await supabaseAdmin.from('telegram_bot_users').upsert({
+    const [trackingResult, channels] = await Promise.all([supabaseAdmin.from('telegram_bot_users').upsert({
       telegram_user_id: fromId,
       first_name: firstName,
       last_name: lastName,
       username,
       last_seen_at: now,
-    }, { onConflict: 'telegram_user_id' });
+    }, { onConflict: 'telegram_user_id' }), loadEnabledChannels(supabaseAdmin)]);
+    const trackingError = trackingResult.error;
     if (trackingError) {
       console.error('Telegram user tracking warning:', trackingError.code || trackingError.message);
     }
 
-    const channels = await loadEnabledChannels(supabaseAdmin);
     const memberships = await Promise.all(channels.map((channel) => getChannelMembership(fromId, channel.channel_id)));
     const missing = channels.filter((_, index) => !memberships[index]);
     if (missing.length) await sendSubscriptionPrompt(chatId, channels, missing);

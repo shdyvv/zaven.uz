@@ -134,6 +134,12 @@ const sendOrderTelegramNotification = async (
     `💰 <b>Jami: ${Number(order.totalAmount || 0).toLocaleString('uz-UZ')} so‘m</b>`,
     `\n📦 <b>Mahsulotlar:</b>\n${itemSummary || '• Mahsulot maʼlumoti yo‘q'}`,
   ].join('\n').slice(0, 3900);
+  const adminButton = {
+    inline_keyboard: [[{
+      text: '🛠 Admin panelda ko‘rish',
+      url: `https://zavenuz.vercel.app/admin/orders?q=${encodeURIComponent(String(order.orderNumber))}`,
+    }]],
+  };
 
   let sentCount = 0;
   const errors: string[] = [];
@@ -150,13 +156,14 @@ const sendOrderTelegramNotification = async (
         response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+          body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', reply_markup: adminButton }),
         });
       } else {
         const form = new FormData();
         form.append('chat_id', chatId);
         form.append('caption', text.slice(0, 1024));
         form.append('parse_mode', 'HTML');
+        form.append('reply_markup', JSON.stringify(adminButton));
         form.append(method === 'sendPhoto' ? 'photo' : 'document', new Blob([receiptBytes!], { type: receiptMime }), options.receiptName || 'receipt');
         response = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', body: form });
       }
