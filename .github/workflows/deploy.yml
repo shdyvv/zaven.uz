@@ -148,13 +148,13 @@ jobs:
             supabase secrets set --yes "${TELEGRAM_SECRETS[@]}"
           fi
       - name: Deploy admin-owner-guard Edge Function
-        run: supabase functions deploy admin-owner-guard --project-ref "$SUPABASE_PROJECT_ID"
+        run: supabase functions deploy admin-owner-guard --yes --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Deploy submit-order-receipt Edge Function
-        run: supabase functions deploy submit-order-receipt --project-ref "$SUPABASE_PROJECT_ID"
+        run: supabase functions deploy submit-order-receipt --yes --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Deploy telegram-bot-webhook Edge Function
-        run: supabase functions deploy telegram-bot-webhook --project-ref "$SUPABASE_PROJECT_ID"
+        run: supabase functions deploy telegram-bot-webhook --yes --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Deploy telegram-daily-report Edge Function
-        run: supabase functions deploy telegram-daily-report --project-ref "$SUPABASE_PROJECT_ID"
+        run: supabase functions deploy telegram-daily-report --yes --project-ref "$SUPABASE_PROJECT_ID"
