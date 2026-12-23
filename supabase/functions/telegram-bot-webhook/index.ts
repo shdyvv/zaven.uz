@@ -128,27 +128,6 @@ const answerCallback = async (callbackId: string, text?: string, showAlert = fal
   });
 };
 
-const countRows = async (supabaseAdmin: ReturnType<typeof createClient>, table: string, since?: string) => {
-  let query = supabaseAdmin.from(table).select('*', { count: 'exact', head: true });
-  if (since) query = query.gte('created_at', since);
-  const { count, error } = await query;
-  if (error) throw error;
-  return count || 0;
-};
-
-const safeCountRows = async (
-  supabaseAdmin: ReturnType<typeof createClient>,
-  table: string,
-  since?: string
-): Promise<number | null> => {
-  try {
-    return await countRows(supabaseAdmin, table, since);
-  } catch (error) {
-    console.error(`Telegram stats count failed (${table}):`, describeError(error));
-    return null;
-  }
-};
-
 const getChannelMembership = async (chatId: number, channelId: string): Promise<boolean> => {
   try {
     const result = await telegramApi('getChatMember', { chat_id: channelId, user_id: chatId });
@@ -239,38 +218,39 @@ const sendStartFlow = async (
 };
 
 const showAdminStats = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
-  const today = new Date();
-  today.setUTCHours(0, 0, 0, 0);
-  const [users, newUsers, customers, products, categories, channels, ordersResult] = await Promise.all([
-    safeCountRows(supabaseAdmin, 'telegram_bot_users'),
-    safeCountRows(supabaseAdmin, 'telegram_bot_users', today.toISOString()),
-    safeCountRows(supabaseAdmin, 'customers'),
-    safeCountRows(supabaseAdmin, 'products'),
-    safeCountRows(supabaseAdmin, 'categories'),
-    safeCountRows(supabaseAdmin, 'telegram_required_channels'),
-    supabaseAdmin.from('orders').select('status,total_amount,created_at').eq('is_deleted', false),
-  ]);
-  const orders = ordersResult.data || [];
-  const todayOrders = orders.filter((order) => order.created_at >= today.toISOString()).length;
-  const processingOrders = orders.filter((order) => ['new', 'confirmed', 'preparing', 'shipped'].includes(order.status)).length;
-  const deliveredTotal = orders
-    .filter((order) => order.status === 'delivered')
-    .reduce((sum, order) => sum + Number(order.total_amount || 0), 0);
+  const day = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Tashkent', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+  const dayStart = new Date(`${day}T00:00:00+05:00`).toISOString();
+  const dayEnd = new Date(new Date(dayStart).getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await supabaseAdmin.rpc('telegram_admin_metrics', {
+    p_day_start: dayStart,
+    p_day_end: dayEnd,
+  });
+  const stats = Array.isArray(data) ? data[0] : data;
+  if (error || !stats) {
+    console.error('Telegram admin metrics failed:', describeError(error || 'No metrics returned'));
+    await safeTelegramApi('sendMessage', {
+      chat_id: chatId,
+      text: '📊 Statistika olinmadi. Bazaga yangi admin statistika migratsiyasi qo‘llanganini tekshiring.',
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
+    });
+    return;
+  }
+  const statusCounts = (stats.status_counts || {}) as Record<string, number>;
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
     text: [
       '📊 <b>ZAVEN statistikasi</b>',
       '',
-      `👥 Botga kirganlar: <b>${users ?? '—'}</b> (bugun: ${newUsers ?? '—'})`,
-      `🧾 Mijoz profillari: <b>${customers ?? '—'}</b>`,
-      `📦 Buyurtmalar: <b>${ordersResult.error ? '—' : orders.length}</b> (bugun: ${ordersResult.error ? '—' : todayOrders})`,
-      `🕒 Jarayondagi buyurtmalar: <b>${processingOrders}</b>`,
-      `✅ Yetkazilgan buyurtmalar summasi: <b>${deliveredTotal.toLocaleString('uz-UZ')} so‘m</b>`,
-      `🛒 Mahsulotlar: <b>${products ?? '—'}</b> · Toifalar: <b>${categories ?? '—'}</b>`,
-      `📢 Majburiy kanal sozlamalari: <b>${channels ?? '—'}</b>`,
-      ...(ordersResult.error || users === null || newUsers === null || customers === null || products === null || categories === null || channels === null
-        ? ['ℹ️ Ayrim hisoblar bazadan olinmadi; yuqoridagi “—” belgisi shu qiymatni bildiradi.']
-        : []),
+      `👥 Botga kirganlar: <b>${stats.users_total}</b> (bugun: ${stats.users_today})`,
+      `🧾 Mijoz profillari: <b>${stats.customers_total}</b>`,
+      `📦 Buyurtmalar: <b>${stats.orders_total}</b> (bugun: ${stats.orders_today})`,
+      `🕒 Jarayondagi buyurtmalar: <b>${stats.processing_orders}</b>`,
+      `📅 Bugungi holatlar: yangi ${statusCounts.new || 0} · tasdiqlangan ${statusCounts.confirmed || 0} · yetkazilgan ${statusCounts.delivered || 0} · bekor ${statusCounts.cancelled || 0}`,
+      `✅ Yetkazilgan buyurtmalar summasi: <b>${Number(stats.delivered_total || 0).toLocaleString('uz-UZ')} so‘m</b>`,
+      `🛒 Mahsulotlar: <b>${stats.products_total}</b> · Toifalar: <b>${stats.categories_total}</b>`,
+      `📢 Majburiy kanal sozlamalari: <b>${stats.channels_total}</b>`,
     ].join('\n'),
     parse_mode: 'HTML',
     reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },

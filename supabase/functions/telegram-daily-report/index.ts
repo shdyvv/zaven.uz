@@ -46,23 +46,17 @@ Deno.serve(async (req) => {
     const start = new Date(`${day}T00:00:00+05:00`).toISOString();
     const end = new Date(new Date(start).getTime() + 24 * 60 * 60 * 1000).toISOString();
 
-    const [ordersResult, usersResult, customersResult, lowStockResult] = await Promise.all([
-      db.from('orders').select('order_number,status,total_amount').eq('is_deleted', false)
-        .gte('created_at', start).lt('created_at', end),
-      db.from('telegram_bot_users').select('telegram_user_id', { count: 'exact', head: true })
-        .gte('created_at', start).lt('created_at', end),
-      db.from('customers').select('id', { count: 'exact', head: true }),
+    const [metricsResult, lowStockResult] = await Promise.all([
+      db.rpc('telegram_admin_metrics', { p_day_start: start, p_day_end: end }),
       db.from('products').select('name,stock,low_stock_threshold').eq('status', 'active')
         .order('stock', { ascending: true }).limit(2000),
     ]);
-    if (ordersResult.error) throw ordersResult.error;
-    if (usersResult.error) throw usersResult.error;
-    if (customersResult.error) throw customersResult.error;
+    if (metricsResult.error) throw metricsResult.error;
     if (lowStockResult.error) throw lowStockResult.error;
 
-    const orders = ordersResult.data || [];
-    const newOrders = orders.filter((order) => order.status === 'new').length;
-    const gross = orders.reduce((sum, order) => sum + Number(order.total_amount || 0), 0);
+    const metrics = Array.isArray(metricsResult.data) ? metricsResult.data[0] : metricsResult.data;
+    if (!metrics) throw new Error('Admin metrics returned no data');
+    const statusCounts = (metrics.status_counts || {}) as Record<string, number>;
     const statusLabel: Record<string, string> = {
       new: 'Yangi', confirmed: 'Tasdiqlangan', preparing: 'Tayyorlanmoqda',
       shipped: 'Yo‘lda', delivered: 'Yetkazilgan', cancelled: 'Bekor qilingan',
@@ -74,12 +68,12 @@ Deno.serve(async (req) => {
       `📊 <b>ZAVEN — kunlik hisobot</b>`,
       `📅 ${day} · Toshkent vaqti`,
       '',
-      `🛍 Buyurtmalar: <b>${orders.length}</b> · Yangi: <b>${newOrders}</b>`,
-      `💰 Bugungi buyurtmalar summasi: <b>${gross.toLocaleString('uz-UZ')} so‘m</b>`,
-      `👥 Botga bugun qo‘shilganlar: <b>${usersResult.count || 0}</b>`,
-      `🧾 Jami mijoz profillari: <b>${customersResult.count || 0}</b>`,
-      ...(orders.length ? ['', '<b>Buyurtmalar holati</b>', ...Object.entries(statusLabel)
-        .map(([status, label]) => [label, orders.filter((order) => order.status === status).length] as const)
+      `🛍 Buyurtmalar: <b>${metrics.orders_today}</b> · Yangi: <b>${statusCounts.new || 0}</b>`,
+      `💰 Bekor qilinmagan buyurtmalar summasi: <b>${Number(metrics.daily_order_total || 0).toLocaleString('uz-UZ')} so‘m</b>`,
+      `👥 Botga bugun qo‘shilganlar: <b>${metrics.users_today}</b>`,
+      `🧾 Jami mijoz profillari: <b>${metrics.customers_total}</b>`,
+      ...(Number(metrics.orders_today) > 0 ? ['', '<b>Buyurtmalar holati</b>', ...Object.entries(statusLabel)
+        .map(([status, label]) => [label, Number(statusCounts[status] || 0)] as const)
         .filter(([, count]) => count > 0)
         .map(([label, count]) => `• ${label}: ${count}`)] : []),
       '',
@@ -89,7 +83,7 @@ Deno.serve(async (req) => {
     ].join('\n');
 
     await telegram(report);
-    return json({ ok: true, date: day, orderCount: orders.length });
+    return json({ ok: true, date: day, orderCount: metrics.orders_today });
   } catch (error) {
     console.error('Daily Telegram report failed:', error);
     return json({ error: 'Daily report could not be generated' }, 500);
