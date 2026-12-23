@@ -23,7 +23,7 @@ const BOT_ADMIN_IDS = new Set(
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
 const OPEN_STORE_BUTTON_TEXT = 'Ilovani ochish';
-const OPEN_STORE_INLINE_BUTTON_TEXT = 'Do‘konni ochish';
+const OPEN_STORE_INLINE_BUTTON_TEXT = '📱 Ilovani ochish';
 
 const escapeHtml = (value: unknown): string =>
   String(value ?? '')
@@ -169,7 +169,8 @@ const sendStartFlow = async (
   fromId: number,
   profileName: string,
   clickableProfileName: string,
-  supabaseAdmin: ReturnType<typeof createClient>
+  supabaseAdmin: ReturnType<typeof createClient>,
+  subscriptionConfirmed = false
 ): Promise<void> => {
   const channels = await loadEnabledChannels(supabaseAdmin);
   const checks = await Promise.all(channels.map(async (channel) => ({
@@ -204,7 +205,6 @@ const sendStartFlow = async (
     return;
   }
 
-  await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
     parse_mode: 'HTML',
@@ -215,6 +215,10 @@ const sendStartFlow = async (
       one_time_keyboard: true,
     },
   });
+  if (subscriptionConfirmed) {
+    await sendStoreWelcomeMessage(chatId, '✅ Obuna tasdiqlandi. ZAVEN ilovasini ochishingiz mumkin.');
+  }
+  await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
 };
 
 const showAdminStats = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
@@ -698,7 +702,7 @@ const handleAdminCallback = async (
       last_seen_at: new Date().toISOString(),
     }, { onConflict: 'telegram_user_id' });
     if (error) console.error('Telegram user tracking warning:', error.code || error.message);
-    await sendStartFlow(chatId, adminId, profileName, clickable, supabaseAdmin);
+    await sendStartFlow(chatId, adminId, profileName, clickable, supabaseAdmin, true);
     return;
   }
 
@@ -1076,6 +1080,15 @@ Deno.serve(async (req) => {
 
   if (isStartCommand) {
     const now = new Date().toISOString();
+    // Set the menu while loading the welcome data so the reply does not wait for it.
+    const menuUpdate = safeTelegramApi('setChatMenuButton', {
+      chat_id: chatId,
+      menu_button: {
+        type: 'web_app',
+        text: OPEN_STORE_BUTTON_TEXT,
+        web_app: { url: MINI_APP_URL },
+      },
+    });
     const { error: trackingError } = await supabaseAdmin.from('telegram_bot_users').upsert({
       telegram_user_id: fromId,
       first_name: firstName,
@@ -1087,19 +1100,12 @@ Deno.serve(async (req) => {
       console.error('Telegram user tracking warning:', trackingError.code || trackingError.message);
     }
 
-    await safeTelegramApi('setChatMenuButton', {
-      chat_id: chatId,
-      menu_button: {
-        type: 'web_app',
-        text: OPEN_STORE_BUTTON_TEXT,
-        web_app: { url: MINI_APP_URL },
-      },
-    });
     const channels = await loadEnabledChannels(supabaseAdmin);
     const memberships = await Promise.all(channels.map((channel) => getChannelMembership(fromId, channel.channel_id)));
     const missing = channels.filter((_, index) => !memberships[index]);
     if (missing.length) await sendSubscriptionPrompt(chatId, channels, missing);
     else await sendStartFlow(chatId, fromId, profileName, clickableProfileName, supabaseAdmin);
+    await menuUpdate;
     return new Response('OK');
   }
 
