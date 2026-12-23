@@ -65,13 +65,17 @@ Deno.serve(async (req) => {
       .filter((item) => Number(item.stock) <= Number(item.low_stock_threshold))
       .slice(0, 5);
     const report = [
-      `📊 <b>ZAVEN — kunlik hisobot</b>`,
+      `📊 <b>ZAVEN · Kunlik hisobot</b>`,
+      `━━━━━━━━━━━━━━`,
       `📅 ${day} · Toshkent vaqti`,
       '',
-      `🛍 Buyurtmalar: <b>${metrics.orders_today}</b> · Yangi: <b>${statusCounts.new || 0}</b>`,
-      `💰 Bekor qilinmagan buyurtmalar summasi: <b>${Number(metrics.daily_order_total || 0).toLocaleString('uz-UZ')} so‘m</b>`,
-      `👥 Botga bugun qo‘shilganlar: <b>${metrics.users_today}</b>`,
-      `🧾 Jami mijoz profillari: <b>${metrics.customers_total}</b>`,
+      `🛍 <b>Savdo</b>`,
+      `• Buyurtmalar: <b>${metrics.orders_today}</b> · yangi: <b>${statusCounts.new || 0}</b>`,
+      `• Bekor qilinmaganlar summasi: <b>${Number(metrics.daily_order_total || 0).toLocaleString('uz-UZ')} so‘m</b>`,
+      '',
+      `👥 <b>Auditoriya</b>`,
+      `• Bugun botga qo‘shilganlar: <b>${metrics.users_today}</b>`,
+      `• Jami mijoz profillari: <b>${metrics.customers_total}</b>`,
       ...(Number(metrics.orders_today) > 0 ? ['', '<b>Buyurtmalar holati</b>', ...Object.entries(statusLabel)
         .map(([status, label]) => [label, Number(statusCounts[status] || 0)] as const)
         .filter(([, count]) => count > 0)

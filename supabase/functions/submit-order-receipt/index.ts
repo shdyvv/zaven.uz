@@ -126,18 +126,50 @@ const sendOrderTelegramNotification = async (
     `• ${escapeTelegramHtml(item.productName)} (${Number(item.quantity) || 1}x) — ${Number(item.totalPrice || 0).toLocaleString('uz-UZ')} so‘m`
   ).join('\n');
   const text = [
-    `🛍 <b>ZAVEN — YANGI BUYURTMA #${escapeTelegramHtml(displayOrderNumber(order.orderNumber))}</b>`,
-    `👤 Mijoz: ${escapeTelegramHtml(order.customerName)}`,
-    `📞 Tel: ${escapeTelegramHtml(order.customerPhone)}`,
-    `📍 Manzil: ${escapeTelegramHtml([order.region, order.district, order.address].filter(Boolean).join(', '))}`,
-    `💳 To‘lov: ${escapeTelegramHtml(order.paymentMethodLabel)}`,
-    `💰 <b>Jami: ${Number(order.totalAmount || 0).toLocaleString('uz-UZ')} so‘m</b>`,
-    `\n📦 <b>Mahsulotlar:</b>\n${itemSummary || '• Mahsulot maʼlumoti yo‘q'}`,
-  ].join('\n').slice(0, 3900);
+    `🛍 <b>ZAVEN · Yangi buyurtma</b>`,
+    `━━━━━━━━━━━━━━`,
+    `🧾 <b>#${escapeTelegramHtml(displayOrderNumber(order.orderNumber))}</b>`,
+    ``,
+    `👤 <b>Mijoz</b>`,
+    `${escapeTelegramHtml(order.customerName)}`,
+    `📞 ${escapeTelegramHtml(order.customerPhone)}`,
+    `📍 ${escapeTelegramHtml([order.region, order.district, order.address].filter(Boolean).join(', '))}`,
+    ``,
+    `💳 <b>To‘lov</b>`,
+    `${escapeTelegramHtml(order.paymentMethodLabel)}`,
+    ``,
+    `📦 <b>Mahsulotlar</b>`,
+    itemSummary || '• Mahsulot maʼlumoti yo‘q',
+    ``,
+    `💰 <b>Jami · ${Number(order.totalAmount || 0).toLocaleString('uz-UZ')} so‘m</b>`,
+  ].join('\n');
+  // Keep HTML tags and entities intact at Telegram's message boundary.
+  const messageLines = text.split('\n').flatMap((line) => {
+    if (line.length <= 3500) return [line];
+    const plain = line.replace(/<[^>]*>/g, '')
+      .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+    const chars = Array.from(plain);
+    const parts: string[] = [];
+    for (let i = 0; i < chars.length; i += 400) {
+      parts.push(escapeTelegramHtml(chars.slice(i, i + 400).join('')));
+    }
+    return parts;
+  });
+  const messageParts: string[] = [];
+  let currentPart = '';
+  for (const line of messageLines) {
+    if (currentPart && currentPart.length + line.length + 1 > 3500) {
+      messageParts.push(currentPart);
+      currentPart = '';
+    }
+    currentPart += (currentPart ? '\n' : '') + line;
+  }
+  if (currentPart) messageParts.push(currentPart);
   const adminButton = {
     inline_keyboard: [[{
-      text: '🛠 Admin panelda ko‘rish',
-      url: `https://zavenuz.vercel.app/admin/orders?q=${encodeURIComponent(String(order.orderNumber))}`,
+      text: '🛠 Admin panelga o‘tish',
+      url: 'https://zavenuz.vercel.app/admin',
     }]],
   };
 
@@ -148,27 +180,28 @@ const sendOrderTelegramNotification = async (
       const receiptBytes = options.receiptBytes || null;
       const receiptMime = options.receiptMime || '';
       const sendReceipt = Boolean(receiptBytes && (receiptMime.startsWith('image/') || receiptMime === 'application/pdf'));
-      const method = sendReceipt
-        ? receiptMime === 'application/pdf' ? 'sendDocument' : 'sendPhoto'
-        : 'sendMessage';
-      let response: Response;
-      if (method === 'sendMessage') {
-        response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML', reply_markup: adminButton }),
-        });
-      } else {
+      if (sendReceipt) {
+        const method = receiptMime === 'application/pdf' ? 'sendDocument' : 'sendPhoto';
         const form = new FormData();
         form.append('chat_id', chatId);
-        form.append('caption', text.slice(0, 1024));
-        form.append('parse_mode', 'HTML');
-        form.append('reply_markup', JSON.stringify(adminButton));
+        form.append('caption', `🧾 ZAVEN · #${displayOrderNumber(order.orderNumber)} · To‘lov cheki`);
         form.append(method === 'sendPhoto' ? 'photo' : 'document', new Blob([receiptBytes!], { type: receiptMime }), options.receiptName || 'receipt');
-        response = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', body: form });
+        const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, { method: 'POST', body: form });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.ok !== true) throw new Error(result?.description || `Telegram HTTP ${response.status}`);
       }
-      const result = await response.json().catch(() => null);
-      if (!response.ok || result?.ok !== true) throw new Error(result?.description || `Telegram HTTP ${response.status}`);
+      for (const [index, part] of messageParts.entries()) {
+        const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: chatId, text: part, parse_mode: 'HTML',
+            ...(index === messageParts.length - 1 ? { reply_markup: adminButton } : {}),
+          }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.ok !== true) throw new Error(result?.description || `Telegram HTTP ${response.status}`);
+      }
       sentCount += 1;
     } catch (error) {
       errors.push(error instanceof Error ? error.message : 'Telegram yuborilmadi.');
