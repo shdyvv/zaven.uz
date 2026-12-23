@@ -100,7 +100,7 @@ jobs:
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Push PostgreSQL Migrations (RLS & Schema)
-        run: supabase db push --remote --yes
+        run: supabase db push --db-url "postgresql://postgres.${SUPABASE_PROJECT_ID}:$(python3 -c 'import os,urllib.parse;print(urllib.parse.quote(os.environ["SUPABASE_DB_PASSWORD"],safe=""))')@aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres" --yes
 
       - name: Sync Server-Only Edge Function Secrets
         env:
