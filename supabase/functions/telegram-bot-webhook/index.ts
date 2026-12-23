@@ -262,19 +262,21 @@ const orderStatusTitle = (status: string): string => ({
   shipped: 'Yo‘lda', delivered: 'Yetkazilgan', cancelled: 'Bekor qilingan',
 }[status] || status);
 
-const showAdminOrders = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>, offset = 0): Promise<void> => {
+const showAdminOrders = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>, offset = 0, search = ''): Promise<void> => {
   const pageSize = 3;
-  const { data, error, count } = await supabaseAdmin
+  let query = supabaseAdmin
     .from('orders')
     .select('order_number,customer_name,customer_phone,status,total_amount,created_at,items,region,address,payment_method_label,is_deleted', { count: 'exact' })
     .eq('is_deleted', false)
-    .order('created_at', { ascending: false })
-    .range(offset, offset + pageSize - 1);
+    .order('created_at', { ascending: false });
+  const safeSearch = search.trim().replace(/[^\p{L}\p{N}\s@+._-]/gu, ' ').replace(/\s+/g, ' ').slice(0, 80);
+  if (safeSearch) query = query.or(`order_number.ilike.*${safeSearch}*,customer_name.ilike.*${safeSearch}*,customer_phone.ilike.*${safeSearch}*`);
+  const { data, error, count } = await query.range(offset, offset + pageSize - 1);
   if (error) throw error;
   const rows = data || [];
   const total = Number(count || 0);
   const text = rows.length
-    ? `🛍 <b>Buyurtmalar · ${offset + 1}–${offset + rows.length} / ${total}</b>\n\n` + rows.map((order, index) => {
+    ? `🛍 <b>${search ? `Qidiruv: “${escapeHtml(search)}” · ` : ''}Buyurtmalar · ${offset + 1}–${offset + rows.length} / ${total}</b>\n\n` + rows.map((order, index) => {
         const items = (Array.isArray(order.items) ? order.items : [])
           .map((item: Record<string, unknown>) => `${escapeHtml(item.name || item.productName || 'Mahsulot')} × ${Number(item.quantity || item.qty || 1)}`)
           .join(', ');
@@ -287,12 +289,13 @@ const showAdminOrders = async (chatId: number, supabaseAdmin: ReturnType<typeof 
           `💳 ${escapeHtml(order.payment_method_label || 'To‘lov usuli ko‘rsatilmagan')} · <b>${Number(order.total_amount || 0).toLocaleString('uz-UZ')} so‘m</b>\n` +
           `🕒 ${escapeHtml(date)}`;
       }).join('\n\n')
-    : offset ? 'Bu sahifada buyurtma qolmagan.' : 'Hozircha buyurtmalar yo‘q.';
+    : search ? 'Qidiruvga mos buyurtma topilmadi.' : offset ? 'Bu sahifada buyurtma qolmagan.' : 'Hozircha buyurtmalar yo‘q.';
   const keyboard: Array<Array<Record<string, string>>> = [];
   const pageButtons: Array<Record<string, string>> = [];
   if (offset > 0) pageButtons.push({ text: '⬅️ Oldingi', callback_data: `adm:orders:${Math.max(offset - pageSize, 0)}` });
   if (offset + rows.length < total) pageButtons.push({ text: 'Keyingi ➡️', callback_data: `adm:orders:${offset + pageSize}` });
   if (pageButtons.length) keyboard.push(pageButtons);
+  keyboard.push([{ text: '🔎 Qidirish', callback_data: 'adm:search:orders' }]);
   keyboard.push([{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]);
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
@@ -302,23 +305,36 @@ const showAdminOrders = async (chatId: number, supabaseAdmin: ReturnType<typeof 
   });
 };
 
-const showAdminUsers = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>, offset = 0): Promise<void> => {
-  const { data, error } = await supabaseAdmin
+const showAdminUsers = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>, offset = 0, search = ''): Promise<void> => {
+  let query = supabaseAdmin
     .from('telegram_bot_users')
     .select('telegram_user_id,first_name,last_name,username,last_seen_at')
-    .order('last_seen_at', { ascending: false })
-    .range(offset, offset + 9);
+    .order('last_seen_at', { ascending: false });
+  const safeSearch = search.trim().replace(/[^\p{L}\p{N}\s@+._-]/gu, ' ').replace(/\s+/g, ' ').slice(0, 80);
+  if (safeSearch) {
+    const term = safeSearch.replace(/^@/, '');
+    const filters = [`first_name.ilike.*${term}*`, `last_name.ilike.*${term}*`, `username.ilike.*${term}*`];
+    if (/^\d{1,15}$/.test(safeSearch)) filters.push(`telegram_user_id.eq.${safeSearch}`);
+    query = query.or(filters.join(','));
+  }
+  const { data, error } = await query.range(offset, offset + 9);
   if (error) throw error;
   const rows = data || [];
   const text = rows.length
-    ? `👥 <b>Bot foydalanuvchilari · ${offset + 1}–${offset + rows.length}</b>\n\n` + rows.map((user) =>
+    ? `👥 <b>${search ? `Qidiruv: “${escapeHtml(search)}” · ` : ''}Bot foydalanuvchilari · ${offset + 1}–${offset + rows.length}</b>\n\n` + rows.map((user) =>
         `• ${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'Nomsiz')}` +
         `${user.username ? ` · @${escapeHtml(user.username)}` : ''}\n` +
         `<code>${escapeHtml(user.telegram_user_id)}</code> · ${new Date(user.last_seen_at).toLocaleDateString('uz-UZ')}`
       ).join('\n\n')
-    : 'Hali foydalanuvchilar yo‘q.';
-  const { count, error: countError } = await supabaseAdmin.from('telegram_bot_users')
-    .select('telegram_user_id', { count: 'exact', head: true });
+    : search ? 'Qidiruvga mos foydalanuvchi topilmadi.' : 'Hali foydalanuvchilar yo‘q.';
+  let countQuery = supabaseAdmin.from('telegram_bot_users').select('telegram_user_id', { count: 'exact', head: true });
+  if (safeSearch) {
+    const term = safeSearch.replace(/^@/, '');
+    const filters = [`first_name.ilike.*${term}*`, `last_name.ilike.*${term}*`, `username.ilike.*${term}*`];
+    if (/^\d{1,15}$/.test(safeSearch)) filters.push(`telegram_user_id.eq.${safeSearch}`);
+    countQuery = countQuery.or(filters.join(','));
+  }
+  const { count, error: countError } = await countQuery;
   if (countError) throw countError;
   const total = Number(count || 0);
   const keyboard: Array<Array<Record<string, string>>> = [];
@@ -326,6 +342,7 @@ const showAdminUsers = async (chatId: number, supabaseAdmin: ReturnType<typeof c
   if (offset > 0) pageButtons.push({ text: '⬅️ Oldingi', callback_data: `adm:users:${Math.max(offset - 10, 0)}` });
   if (offset + rows.length < total) pageButtons.push({ text: 'Keyingi ➡️', callback_data: `adm:users:${offset + 10}` });
   if (pageButtons.length) keyboard.push(pageButtons);
+  keyboard.push([{ text: '🔎 Qidirish', callback_data: 'adm:search:users' }]);
   keyboard.push([{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]);
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
@@ -382,16 +399,44 @@ const showAdminChannels = async (chatId: number, supabaseAdmin: ReturnType<typeo
     { text: `${channel.is_enabled ? '🟢' : '⚪'} ${channel.title}`, callback_data: `adm:toggle:${channel.id}` },
     { text: '🗑', callback_data: `adm:delete:${channel.id}` },
   ]));
-  keyboard.push([{ text: '➕ Kanal qo‘shish bo‘yicha yo‘riqnoma', callback_data: 'adm:addhelp' }]);
+  keyboard.push([{ text: '➕ Kanal qo‘shish', callback_data: 'adm:addchannel' }]);
   keyboard.push([{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]);
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
     text: channels.length
-      ? '📢 <b>Majburiy obuna kanallari</b>\nKanal nomini bosib obunani yoqing/o‘chiring. 🗑 orqali ro‘yxatdan olib tashlang.'
+      ? '📢 <b>Majburiy obuna kanallari</b>\nKanalni yoqish/o‘chirish uchun nomini bosing. 🗑 orqali o‘chiring. Ochiq kanal ham, yopiq taklif havolali kanal ham qo‘shiladi.'
       : '📢 Hozircha majburiy obuna kanali yo‘q.',
     parse_mode: 'HTML',
     reply_markup: { inline_keyboard: keyboard },
   });
+};
+
+const startAdminInput = async (
+  chatId: number,
+  adminId: number,
+  action: 'search_orders' | 'search_users' | 'add_channel',
+  supabaseAdmin: ReturnType<typeof createClient>
+): Promise<void> => {
+  const { error } = await supabaseAdmin.from('telegram_bot_admin_sessions').upsert({
+    telegram_user_id: adminId,
+    action,
+    payload: null,
+    updated_at: new Date().toISOString(),
+  }, { onConflict: 'telegram_user_id' });
+  if (error) throw error;
+  const text = action === 'search_orders'
+    ? '🔎 Buyurtmani raqami, mijoz ismi yoki telefonidan qidiring. Qidiruv matnini yuboring. Bekor qilish: /bekor'
+    : action === 'search_users'
+      ? '🔎 Foydalanuvchini ism, @username yoki Telegram ID bilan qidiring. Qidiruv matnini yuboring. Bekor qilish: /bekor'
+      : '📢 Kanalga botni administrator qiling. Keyin bitta xabarda kanal ID yoki @username va taklif havolasini yuboring.\n\nOchiq kanal: <code>@kanal https://t.me/kanal</code>\nYopiq kanal: <code>-1001234567890 https://t.me/+taklif</code>\n\nBekor qilish: /bekor';
+  await safeTelegramApi('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' });
+};
+
+const getAdminSearch = async (adminId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<string> => {
+  const { data, error } = await supabaseAdmin.from('telegram_bot_admin_sessions')
+    .select('payload').eq('telegram_user_id', adminId).maybeSingle();
+  if (error) throw error;
+  return String(data?.payload || '');
 };
 
 const startBroadcastDraft = async (
@@ -402,6 +447,7 @@ const startBroadcastDraft = async (
   const { error } = await supabaseAdmin.from('telegram_bot_admin_sessions').upsert({
     telegram_user_id: adminId,
     action: 'broadcast_message',
+    payload: null,
     updated_at: new Date().toISOString(),
   }, { onConflict: 'telegram_user_id' });
   if (error) throw error;
@@ -411,7 +457,7 @@ const startBroadcastDraft = async (
   });
 };
 
-const hasBroadcastSession = async (
+const hasPendingAdminInput = async (
   adminId: number,
   supabaseAdmin: ReturnType<typeof createClient>
 ): Promise<boolean> => {
@@ -419,7 +465,7 @@ const hasBroadcastSession = async (
     const { data, error } = await supabaseAdmin.from('telegram_bot_admin_sessions')
       .select('action').eq('telegram_user_id', adminId).maybeSingle();
     if (error) throw error;
-    return data?.action === 'broadcast_message';
+    return ['broadcast_message', 'search_orders', 'search_users', 'add_channel'].includes(String(data?.action || ''));
   } catch (error) {
     console.error('Telegram broadcast session lookup warning:', describeError(error));
     return false;
@@ -589,7 +635,33 @@ const handlePendingBroadcastText = async (
   const { data: session, error } = await supabaseAdmin.from('telegram_bot_admin_sessions')
     .select('action').eq('telegram_user_id', adminId).maybeSingle();
   if (error) throw error;
-  if (session?.action === 'broadcast_message') await handleBroadcastDraftText(chatId, adminId, text, supabaseAdmin);
+  if (!session?.action) return;
+  if (session.action === 'broadcast_message') {
+    await handleBroadcastDraftText(chatId, adminId, text, supabaseAdmin);
+    return;
+  }
+  if (/^\/bekor(?:@\w+)?$/i.test(text.trim())) {
+    const { error: clearError } = await supabaseAdmin.from('telegram_bot_admin_sessions').delete().eq('telegram_user_id', adminId);
+    if (clearError) throw clearError;
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Amal bekor qilindi.' });
+    return;
+  }
+  if (session.action === 'search_orders' || session.action === 'search_users') {
+    const search = text.trim().replace(/[^\p{L}\p{N}\s@+._-]/gu, ' ').replace(/\s+/g, ' ').slice(0, 80);
+    if (search.length < 2) {
+      await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Kamida 2 ta belgi yuboring yoki /bekor bosing.' });
+      return;
+    }
+    const { error: updateError } = await supabaseAdmin.from('telegram_bot_admin_sessions')
+      .update({ payload: search, updated_at: new Date().toISOString() }).eq('telegram_user_id', adminId);
+    if (updateError) throw updateError;
+    if (session.action === 'search_orders') await showAdminOrders(chatId, supabaseAdmin, 0, search);
+    else await showAdminUsers(chatId, supabaseAdmin, 0, search);
+    return;
+  }
+  if (session.action === 'add_channel') {
+    await addRequiredChannel(chatId, adminId, `/kanal_qosh ${text.trim()}`, supabaseAdmin);
+  }
 };
 
 const handleAdminCallback = async (
@@ -644,16 +716,27 @@ const handleAdminCallback = async (
     if (data === 'adm:broadcast') return await handleBroadcastCallback('adm:broadcast:start', chatId, adminId, supabaseAdmin);
     if (data.startsWith('adm:broadcast:')) return await handleBroadcastCallback(data, chatId, adminId, supabaseAdmin);
     if (data === 'adm:stats') return await showAdminStats(chatId, supabaseAdmin);
-    if (data === 'adm:orders') return await showAdminOrders(chatId, supabaseAdmin);
-    if (/^adm:orders:\d+$/.test(data)) return await showAdminOrders(chatId, supabaseAdmin, Number(data.split(':')[2]));
-    if (data === 'adm:users') return await showAdminUsers(chatId, supabaseAdmin);
-    if (/^adm:users:\d+$/.test(data)) return await showAdminUsers(chatId, supabaseAdmin, Number(data.split(':')[2]));
+    if (data === 'adm:orders') {
+      const { error } = await supabaseAdmin.from('telegram_bot_admin_sessions').delete().eq('telegram_user_id', adminId);
+      if (error) throw error;
+      return await showAdminOrders(chatId, supabaseAdmin);
+    }
+    if (/^adm:orders:\d+$/.test(data)) return await showAdminOrders(chatId, supabaseAdmin, Number(data.split(':')[2]), await getAdminSearch(adminId, supabaseAdmin));
+    if (data === 'adm:users') {
+      const { error } = await supabaseAdmin.from('telegram_bot_admin_sessions').delete().eq('telegram_user_id', adminId);
+      if (error) throw error;
+      return await showAdminUsers(chatId, supabaseAdmin);
+    }
+    if (/^adm:users:\d+$/.test(data)) return await showAdminUsers(chatId, supabaseAdmin, Number(data.split(':')[2]), await getAdminSearch(adminId, supabaseAdmin));
+    if (data === 'adm:search:orders') return await startAdminInput(chatId, adminId, 'search_orders', supabaseAdmin);
+    if (data === 'adm:search:users') return await startAdminInput(chatId, adminId, 'search_users', supabaseAdmin);
+    if (data === 'adm:addchannel') return await startAdminInput(chatId, adminId, 'add_channel', supabaseAdmin);
     if (data === 'adm:channels') return await showAdminChannels(chatId, supabaseAdmin);
     if (data === 'adm:admins') return await showAdminAdmins(chatId, supabaseAdmin);
     if (data === 'adm:addhelp') {
       await safeTelegramApi('sendMessage', {
         chat_id: chatId,
-        text: 'Kanalga botni administrator qilib qo‘shing, so‘ng yuboring:\n<code>/kanal_qosh @kanal https://t.me/kanal</code>\n\nYopiq kanal uchun kanal ID va taklif havolasidan foydalaning:\n<code>/kanal_qosh -1001234567890 https://t.me/+taklif</code>',
+        text: 'Kanalga botni administrator qilib qo‘shing, so‘ng «Kanal qo‘shish» tugmasini bosing. Ochiq kanal uchun @username va t.me havolasini, yopiq kanal uchun -100… ID va t.me/+taklif havolasini yuboring.',
         parse_mode: 'HTML',
       });
       return;
@@ -695,10 +778,16 @@ const addRequiredChannel = async (
     return;
   }
   const [, channelId, suppliedUrl] = text.trim().split(/\s+/);
-  if (!channelId || !suppliedUrl || !/^https:\/\/t\.me\//i.test(suppliedUrl)) {
+  let parsedUrl: URL | null = null;
+  try { parsedUrl = suppliedUrl ? new URL(suppliedUrl) : null; } catch { parsedUrl = null; }
+  const validInviteUrl = Boolean(parsedUrl && parsedUrl.protocol === 'https:' &&
+    ['t.me', 'telegram.me'].includes(parsedUrl.hostname.toLowerCase()) &&
+    /^\/(?:[A-Za-z0-9_]{5,}|\+[A-Za-z0-9_-]+|joinchat\/[A-Za-z0-9_-]+)\/?$/.test(parsedUrl.pathname));
+  if (!channelId || !suppliedUrl || !validInviteUrl || !/^(?:@[A-Za-z][A-Za-z0-9_]{4,31}|-100\d{5,})$/.test(channelId)) {
     await safeTelegramApi('sendMessage', {
       chat_id: chatId,
-      text: 'Format: /kanal_qosh @kanal https://t.me/kanal\nYopiq kanal: /kanal_qosh -100... https://t.me/+taklif',
+      text: 'Formatni tekshiring. Ochiq: <code>@kanal https://t.me/kanal</code>\nYopiq: <code>-1001234567890 https://t.me/+taklif</code>\nKanalga botni administrator qiling. Bekor qilish: /bekor',
+      parse_mode: 'HTML',
     });
     return;
   }
@@ -713,13 +802,14 @@ const addRequiredChannel = async (
     const result = await supabaseAdmin.from('telegram_required_channels').upsert({
       channel_id: String(chat.result.id),
       title: String(chat.result.title || channelId),
-      join_url: suppliedUrl,
+      join_url: `https://t.me${parsedUrl!.pathname}${parsedUrl!.search}`,
       is_enabled: true,
       added_by_telegram_user_id: fromId,
       updated_at: new Date().toISOString(),
     }, { onConflict: 'channel_id' });
     if (result.error) throw result.error;
-    await safeTelegramApi('sendMessage', { chat_id: chatId, text: `✅ «${String(chat.result.title || channelId)}» kanali qo‘shildi.` });
+    await supabaseAdmin.from('telegram_bot_admin_sessions').delete().eq('telegram_user_id', fromId);
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: `✅ «${String(chat.result.title || channelId)}» kanali majburiy obunaga qo‘shildi.` });
     await showAdminChannels(chatId, supabaseAdmin);
   } catch (error) {
     await safeTelegramApi('sendMessage', {
@@ -925,9 +1015,9 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  // Only inspect ordinary text from a known admin with an active broadcast draft.
+  // Only inspect ordinary text from a known admin with a pending admin input.
   // This keeps normal customer messages out of webhook deduplication storage.
-  if (!callback && isFreeText && (!(await isBotAdmin(fromId, supabaseAdmin)) || !(await hasBroadcastSession(fromId, supabaseAdmin)))) {
+  if (!callback && isFreeText && (!(await isBotAdmin(fromId, supabaseAdmin)) || !(await hasPendingAdminInput(fromId, supabaseAdmin)))) {
     return new Response('OK');
   }
 
