@@ -23,7 +23,7 @@ const BOT_ADMIN_IDS = new Set(
 
 const CONTACT_BUTTON_TEXT = 'Raqamimni ulashish';
 const OPEN_STORE_BUTTON_TEXT = 'Ilovani ochish';
-const OPEN_STORE_INLINE_BUTTON_TEXT = 'Do‘konni ochish';
+const OPEN_STORE_INLINE_BUTTON_TEXT = '📱 Ilovani ochish';
 
 const escapeHtml = (value: unknown): string =>
   String(value ?? '')
@@ -108,7 +108,7 @@ const sendAdminMenu = async (chatId: number, messageId?: number, isRootAdmin = f
   if (isRootAdmin) keyboard.push([{ text: '🛡 Adminlar', callback_data: 'adm:admins' }]);
   const payload = {
     chat_id: chatId,
-    text: '🛠 <b>ZAVEN bot boshqaruvi</b>\nKerakli bo‘limni tanlang:',
+    text: '🛠 <b>ZAVEN · Boshqaruv</b>\n━━━━━━━━━━━━━━\nKerakli bo‘limni tanlang.',
     parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: keyboard,
@@ -158,7 +158,7 @@ const sendSubscriptionPrompt = async (
   buttons.push([{ text: '✅ Obunani tekshirish', callback_data: 'sub:check' }]);
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
-    text: `🛍 <b>ZAVEN do‘konidan foydalanish uchun kanal${channels.length === 1 ? 'ga' : 'larga'} obuna bo‘ling.</b>\n\nObuna bo‘lgach, «Obunani tekshirish» tugmasini bosing.`,
+    text: `🛍 <b>ZAVEN · Xush kelibsiz</b>\n━━━━━━━━━━━━━━\n📢 Do‘kondan foydalanish uchun kanal${channels.length === 1 ? 'ga' : 'larga'} obuna bo‘ling.\n\n1. Quyidagi kanalni oching.\n2. Obuna bo‘ling.\n3. <b>Obunani tekshirish</b> tugmasini bosing.`,
     parse_mode: 'HTML',
     reply_markup: { inline_keyboard: buttons },
   });
@@ -169,7 +169,8 @@ const sendStartFlow = async (
   fromId: number,
   profileName: string,
   clickableProfileName: string,
-  supabaseAdmin: ReturnType<typeof createClient>
+  supabaseAdmin: ReturnType<typeof createClient>,
+  subscriptionConfirmed = false
 ): Promise<void> => {
   const channels = await loadEnabledChannels(supabaseAdmin);
   const checks = await Promise.all(channels.map(async (channel) => ({
@@ -204,7 +205,6 @@ const sendStartFlow = async (
     return;
   }
 
-  await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
     parse_mode: 'HTML',
@@ -215,6 +215,10 @@ const sendStartFlow = async (
       one_time_keyboard: true,
     },
   });
+  if (subscriptionConfirmed) {
+    await sendStoreWelcomeMessage(chatId, '✅ Obuna tasdiqlandi. ZAVEN ilovasini ochishingiz mumkin.');
+  }
+  await sendOptionalSticker(chatId, WELCOME_STICKER_ID);
 };
 
 const showAdminStats = async (chatId: number, supabaseAdmin: ReturnType<typeof createClient>): Promise<void> => {
@@ -232,7 +236,7 @@ const showAdminStats = async (chatId: number, supabaseAdmin: ReturnType<typeof c
     console.error('Telegram admin metrics failed:', describeError(error || 'No metrics returned'));
     await safeTelegramApi('sendMessage', {
       chat_id: chatId,
-      text: '📊 Statistika olinmadi. Bazaga yangi admin statistika migratsiyasi qo‘llanganini tekshiring.',
+      text: '⚠️ Statistika hozir ochilmadi.\n\nBirozdan so‘ng qayta urinib ko‘ring.',
       reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
     });
     return;
@@ -241,16 +245,22 @@ const showAdminStats = async (chatId: number, supabaseAdmin: ReturnType<typeof c
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
     text: [
-      '📊 <b>ZAVEN statistikasi</b>',
+      '📊 <b>ZAVEN · Statistika</b>',
+      '━━━━━━━━━━━━━━',
       '',
-      `👥 Botga kirganlar: <b>${stats.users_total}</b> (bugun: ${stats.users_today})`,
-      `🧾 Mijoz profillari: <b>${stats.customers_total}</b>`,
-      `📦 Buyurtmalar: <b>${stats.orders_total}</b> (bugun: ${stats.orders_today})`,
-      `🕒 Jarayondagi buyurtmalar: <b>${stats.processing_orders}</b>`,
-      `📅 Bugungi holatlar: yangi ${statusCounts.new || 0} · tasdiqlangan ${statusCounts.confirmed || 0} · yetkazilgan ${statusCounts.delivered || 0} · bekor ${statusCounts.cancelled || 0}`,
-      `✅ Yetkazilgan buyurtmalar summasi: <b>${Number(stats.delivered_total || 0).toLocaleString('uz-UZ')} so‘m</b>`,
-      `🛒 Mahsulotlar: <b>${stats.products_total}</b> · Toifalar: <b>${stats.categories_total}</b>`,
-      `📢 Majburiy kanal sozlamalari: <b>${stats.channels_total}</b>`,
+      '👥 <b>Auditoriya</b>',
+      `• Bot foydalanuvchilari: <b>${stats.users_total}</b> · bugun ${stats.users_today}`,
+      `• Mijoz profillari: <b>${stats.customers_total}</b>`,
+      '',
+      '📦 <b>Buyurtmalar</b>',
+      `• Jami: <b>${stats.orders_total}</b> · bugun ${stats.orders_today}`,
+      `• Jarayonda: <b>${stats.processing_orders}</b>`,
+      `• Bugun: yangi ${statusCounts.new || 0} · tasdiqlangan ${statusCounts.confirmed || 0} · yetkazilgan ${statusCounts.delivered || 0} · bekor ${statusCounts.cancelled || 0}`,
+      `• Yetkazilganlar summasi: <b>${Number(stats.delivered_total || 0).toLocaleString('uz-UZ')} so‘m</b>`,
+      '',
+      '🛍 <b>Do‘kon</b>',
+      `• Mahsulotlar: <b>${stats.products_total}</b> · toifalar: <b>${stats.categories_total}</b>`,
+      `• Majburiy kanallar: <b>${stats.channels_total}</b>`,
     ].join('\n'),
     parse_mode: 'HTML',
     reply_markup: { inline_keyboard: [[{ text: '⬅️ Bosh menyu', callback_data: 'adm:home' }]] },
@@ -288,7 +298,7 @@ const showAdminOrders = async (chatId: number, supabaseAdmin: ReturnType<typeof 
           `📍 ${escapeHtml(location || 'Manzil kiritilmagan')}\n` +
           `💳 ${escapeHtml(order.payment_method_label || 'To‘lov usuli ko‘rsatilmagan')} · <b>${Number(order.total_amount || 0).toLocaleString('uz-UZ')} so‘m</b>\n` +
           `🕒 ${escapeHtml(date)}`;
-      }).join('\n\n')
+      }).join('\n\n──────────────\n\n')
     : search ? 'Qidiruvga mos buyurtma topilmadi.' : offset ? 'Bu sahifada buyurtma qolmagan.' : 'Hozircha buyurtmalar yo‘q.';
   const keyboard: Array<Array<Record<string, string>>> = [];
   const pageButtons: Array<Record<string, string>> = [];
@@ -322,9 +332,9 @@ const showAdminUsers = async (chatId: number, supabaseAdmin: ReturnType<typeof c
   const rows = data || [];
   const text = rows.length
     ? `👥 <b>${search ? `Qidiruv: “${escapeHtml(search)}” · ` : ''}Bot foydalanuvchilari · ${offset + 1}–${offset + rows.length}</b>\n\n` + rows.map((user) =>
-        `• ${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'Nomsiz')}` +
+        `👤 <b>${escapeHtml([user.first_name, user.last_name].filter(Boolean).join(' ') || 'Nomsiz')}</b>` +
         `${user.username ? ` · @${escapeHtml(user.username)}` : ''}\n` +
-        `<code>${escapeHtml(user.telegram_user_id)}</code> · ${new Date(user.last_seen_at).toLocaleDateString('uz-UZ')}`
+        `🆔 <code>${escapeHtml(user.telegram_user_id)}</code> · 📅 ${new Date(user.last_seen_at).toLocaleDateString('uz-UZ')}`
       ).join('\n\n')
     : search ? 'Qidiruvga mos foydalanuvchi topilmadi.' : 'Hali foydalanuvchilar yo‘q.';
   let countQuery = supabaseAdmin.from('telegram_bot_users').select('telegram_user_id', { count: 'exact', head: true });
@@ -404,8 +414,8 @@ const showAdminChannels = async (chatId: number, supabaseAdmin: ReturnType<typeo
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
     text: channels.length
-      ? '📢 <b>Majburiy obuna kanallari</b>\nKanalni yoqish/o‘chirish uchun nomini bosing. 🗑 orqali o‘chiring. Ochiq kanal ham, yopiq taklif havolali kanal ham qo‘shiladi.'
-      : '📢 Hozircha majburiy obuna kanali yo‘q.',
+      ? '📢 <b>Majburiy obuna kanallari</b>\n━━━━━━━━━━━━━━\n🟢 Faol · ⚪ O‘chiq\n\nHolatni o‘zgartirish uchun kanal nomini bosing. 🗑 Kanalni ro‘yxatdan olib tashlaydi.'
+      : '📢 <b>Majburiy obuna kanallari</b>\n━━━━━━━━━━━━━━\nHozircha kanal qo‘shilmagan. Boshlash uchun quyidagi tugmani bosing.',
     parse_mode: 'HTML',
     reply_markup: { inline_keyboard: keyboard },
   });
@@ -453,7 +463,7 @@ const startBroadcastDraft = async (
   if (error) throw error;
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
-    text: '📣 Barcha bot foydalanuvchilariga yuboriladigan matnni yuboring. Yuborishdan oldin ko‘rib, alohida tasdiqlaysiz. Bekor qilish: /bekor',
+    text: '📣 Xabar tayyorlash\n━━━━━━━━━━━━━━\nBarcha bot foydalanuvchilariga yubormoqchi bo‘lgan matningizni yozing. Avval uni ko‘rib chiqasiz, keyin tasdiqlaysiz.\n\nBekor qilish uchun /bekor yuboring.',
   });
 };
 
@@ -480,14 +490,14 @@ const handleBroadcastDraftText = async (
 ): Promise<void> => {
   if (/^\/bekor(?:@\w+)?$/i.test(text.trim())) {
     await supabaseAdmin.from('telegram_bot_admin_sessions').delete().eq('telegram_user_id', adminId);
-    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Xabar tayyorlash bekor qilindi.' });
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: '✖️ Xabar tayyorlash bekor qilindi.' });
     return;
   }
   const message = text.trim();
   if (!message || message.length > 3500) {
     await safeTelegramApi('sendMessage', {
       chat_id: chatId,
-      text: 'Xabar 1–3500 belgi bo‘lsin. Matnni qayta yuboring yoki /bekor bosing.',
+      text: '⚠️ Xabar uzunligi 1–3500 belgi bo‘lsin.\nMatnni qayta yuboring yoki /bekor bosing.',
     });
     return;
   }
@@ -501,7 +511,7 @@ const handleBroadcastDraftText = async (
   if (clear.error) throw clear.error;
   await safeTelegramApi('sendMessage', {
     chat_id: chatId,
-    text: `📣 Xabarni ko‘rib chiqing:\n\n${message}\n\nHamma bot foydalanuvchilariga yuboraymi?`,
+    text: `📣 Xabarni ko‘rib chiqish\n━━━━━━━━━━━━━━\n\n${message}\n\nBarcha bot foydalanuvchilariga yuboraymi?`,
     reply_markup: {
       inline_keyboard: [[
         { text: '✅ Ha, yuborish', callback_data: `adm:broadcast:send:${data.id}` },
@@ -595,7 +605,7 @@ const handleBroadcastCallback = async (
     const { error: cancelError } = await supabaseAdmin.from('telegram_bot_broadcasts')
       .update({ status: 'cancelled', updated_at: new Date().toISOString() }).eq('id', broadcastId).eq('status', 'draft');
     if (cancelError) throw cancelError;
-    await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Ommaviy xabar bekor qilindi.' });
+    await safeTelegramApi('sendMessage', { chat_id: chatId, text: '✖️ Ommaviy xabar bekor qilindi.' });
     return;
   }
   if (action === 'send') {
@@ -649,7 +659,7 @@ const handlePendingBroadcastText = async (
   if (session.action === 'search_orders' || session.action === 'search_users') {
     const search = text.trim().replace(/[^\p{L}\p{N}\s@+._-]/gu, ' ').replace(/\s+/g, ' ').slice(0, 80);
     if (search.length < 2) {
-      await safeTelegramApi('sendMessage', { chat_id: chatId, text: 'Kamida 2 ta belgi yuboring yoki /bekor bosing.' });
+      await safeTelegramApi('sendMessage', { chat_id: chatId, text: '🔎 Qidiruv uchun kamida 2 ta belgi yuboring.\nBekor qilish uchun /bekor yuboring.' });
       return;
     }
     const { error: updateError } = await supabaseAdmin.from('telegram_bot_admin_sessions')
@@ -698,7 +708,7 @@ const handleAdminCallback = async (
       last_seen_at: new Date().toISOString(),
     }, { onConflict: 'telegram_user_id' });
     if (error) console.error('Telegram user tracking warning:', error.code || error.message);
-    await sendStartFlow(chatId, adminId, profileName, clickable, supabaseAdmin);
+    await sendStartFlow(chatId, adminId, profileName, clickable, supabaseAdmin, true);
     return;
   }
 
@@ -710,7 +720,7 @@ const handleAdminCallback = async (
     await answerCallback(callbackId, 'Adminlar ro‘yxatini faqat asosiy admin ko‘ra oladi.', true);
     return;
   }
-  await answerCallback(callbackId);
+  const acknowledgement = answerCallback(callbackId);
   try {
     if (data === 'adm:home') return await sendAdminMenu(chatId, messageId, isRootBotAdmin(adminId));
     if (data === 'adm:broadcast') return await handleBroadcastCallback('adm:broadcast:start', chatId, adminId, supabaseAdmin);
@@ -762,8 +772,10 @@ const handleAdminCallback = async (
     console.error('Telegram admin callback error:', details);
     await safeTelegramApi('sendMessage', {
       chat_id: chatId,
-      text: `Amal bajarilmadi: ${details.slice(0, 500)}${details.length > 500 ? '…' : ''}`,
+      text: `⚠️ Amal bajarilmadi.\n\n${details.slice(0, 500)}${details.length > 500 ? '…' : ''}`,
     });
+  } finally {
+    await acknowledgement;
   }
 };
 
@@ -1076,18 +1088,8 @@ Deno.serve(async (req) => {
 
   if (isStartCommand) {
     const now = new Date().toISOString();
-    const { error: trackingError } = await supabaseAdmin.from('telegram_bot_users').upsert({
-      telegram_user_id: fromId,
-      first_name: firstName,
-      last_name: lastName,
-      username,
-      last_seen_at: now,
-    }, { onConflict: 'telegram_user_id' });
-    if (trackingError) {
-      console.error('Telegram user tracking warning:', trackingError.code || trackingError.message);
-    }
-
-    await safeTelegramApi('setChatMenuButton', {
+    // Set the menu while loading the welcome data so the reply does not wait for it.
+    const menuUpdate = safeTelegramApi('setChatMenuButton', {
       chat_id: chatId,
       menu_button: {
         type: 'web_app',
@@ -1095,11 +1097,23 @@ Deno.serve(async (req) => {
         web_app: { url: MINI_APP_URL },
       },
     });
-    const channels = await loadEnabledChannels(supabaseAdmin);
+    const [trackingResult, channels] = await Promise.all([supabaseAdmin.from('telegram_bot_users').upsert({
+      telegram_user_id: fromId,
+      first_name: firstName,
+      last_name: lastName,
+      username,
+      last_seen_at: now,
+    }, { onConflict: 'telegram_user_id' }), loadEnabledChannels(supabaseAdmin)]);
+    const trackingError = trackingResult.error;
+    if (trackingError) {
+      console.error('Telegram user tracking warning:', trackingError.code || trackingError.message);
+    }
+
     const memberships = await Promise.all(channels.map((channel) => getChannelMembership(fromId, channel.channel_id)));
     const missing = channels.filter((_, index) => !memberships[index]);
     if (missing.length) await sendSubscriptionPrompt(chatId, channels, missing);
     else await sendStartFlow(chatId, fromId, profileName, clickableProfileName, supabaseAdmin);
+    await menuUpdate;
     return new Response('OK');
   }
 
@@ -1170,7 +1184,7 @@ Deno.serve(async (req) => {
       console.error('telegram_bot_identities upsert error:', upsertError.code || upsertError.message);
       await safeTelegramApi('sendMessage', {
         chat_id: chatId,
-        text: 'Maʼlumotni saqlashda vaqtincha xatolik yuz berdi. Birozdan soʻng /start bosib qayta urinib koʻring.',
+        text: '⚠️ Ma’lumotni hozir saqlab bo‘lmadi.\n\nBirozdan so‘ng /start yuborib qayta urinib ko‘ring.',
       });
       return new Response('OK');
     }
