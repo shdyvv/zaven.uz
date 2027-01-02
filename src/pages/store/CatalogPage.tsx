@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Search,
   RotateCcw,
   ChevronRight,
-  ChevronLeft,
   ChevronDown,
   SlidersHorizontal,
   X,
@@ -27,6 +26,7 @@ import { useThemeLanguage } from '../../context/ThemeLanguageContext';
 import { useBodyScrollLock } from '../../utils/scrollLock';
 import { Language } from '../../types';
 import { ProductCard } from '../../components/product/ProductCard';
+import { DirectoryThumbnail } from '../../components/product/DirectoryThumbnail';
 import {
   QuickFilterBar,
   SortOption,
@@ -170,7 +170,6 @@ export const CatalogPage: React.FC = () => {
     null
   );
 
-  const [currentPage, setCurrentPage] = useState<number>(1);
   const [visibleMultiplier, setVisibleMultiplier] = useState<number>(1);
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState<boolean>(false);
 
@@ -187,7 +186,6 @@ export const CatalogPage: React.FC = () => {
     setOnlyDiscounted(filterParam === 'discounted');
     setOnlyNew(filterParam === 'new');
     setSortBy(sortParam);
-    setCurrentPage(1);
     setVisibleMultiplier(1);
   }, [searchParams]);
 
@@ -346,7 +344,6 @@ export const CatalogPage: React.FC = () => {
   ]);
 
   useEffect(() => {
-    setCurrentPage(1);
     setVisibleMultiplier(1);
   }, [
     selectedCategorySlug,
@@ -384,10 +381,10 @@ export const CatalogPage: React.FC = () => {
     viewModeParam !== 'products' &&
     !searchParams.get('sort');
 
-  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
   const pageSize = ITEMS_PER_PAGE * visibleMultiplier;
-  const endIndex = startIndex + pageSize;
   const [result, setResult] = useState<{ key: string; rows: Product[]; total: number; error?: boolean }>();
+  const pageCache = useRef<{ key: string; rows: Product[]; total: number } | null>(null);
+  const loadSentinel = useRef<HTMLDivElement>(null);
   const [retry, setRetry] = useState(0);
   const request = JSON.stringify({
     category: selectedCategoryObj?.id ?? null,
@@ -395,29 +392,56 @@ export const CatalogPage: React.FC = () => {
     min_price: minPrice.trim() ? Number(minPrice) : null,
     max_price: maxPrice.trim() ? Number(maxPrice) : null,
     discounted: onlyDiscounted, new_only: onlyNew, in_stock: onlyInStock,
-    sort_key: sortBy, page_start: startIndex, page_size: pageSize,
+    sort_key: sortBy,
   });
   useEffect(() => {
     if (!supabase) return;
     const client = supabase;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      const { data, error } = await client.rpc('catalog_page', JSON.parse(request)).abortSignal(controller.signal);
-      if (controller.signal.aborted) return;
-      const rows = error ? [] : (data?.rows || []).map(mapRowToProduct);
-      if (rows.length) cacheProducts(rows, true);
-      setResult({ key: request, rows, total: Number(data?.total || 0), error: Boolean(error) });
+      if (pageCache.current?.key !== request) {
+        pageCache.current = { key: request, rows: [], total: Infinity };
+      }
+      const cached = pageCache.current;
+      try {
+        while (cached.rows.length < pageSize && cached.rows.length < cached.total) {
+          const { data, error } = await client.rpc('catalog_page', {
+            ...JSON.parse(request), page_start: cached.rows.length, page_size: ITEMS_PER_PAGE,
+          }).abortSignal(controller.signal);
+          if (controller.signal.aborted) return;
+          if (error) throw error;
+          const rows: Product[] = (data?.rows || []).map(mapRowToProduct);
+          cached.total = Number(data?.total || 0);
+          if (!rows.length) break;
+          cached.rows = [...cached.rows, ...rows];
+          cacheProducts(rows, true);
+          setResult({ key: request, rows: cached.rows, total: cached.total });
+        }
+        if (!controller.signal.aborted) {
+          setResult({ key: request, rows: cached.rows, total: cached.total });
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setResult({ key: request, rows: cached.rows, total: cached.total, error: true });
+        }
+      }
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [request, retry, cacheProducts]);
+  }, [request, pageSize, retry, cacheProducts]);
   const currentResult = result?.key === request ? result : undefined;
   const total = supabase ? currentResult?.total ?? 0 : filteredProducts.length;
-  const totalPages = Math.max(1, Math.ceil(total / ITEMS_PER_PAGE));
-  const displayedProducts = supabase ? currentResult?.rows ?? [] : filteredProducts.slice(startIndex, endIndex);
-  const hasMoreToLoad = endIndex < total && (!supabase || pageSize < 96);
+  const displayedProducts = supabase ? currentResult?.rows ?? [] : filteredProducts.slice(0, pageSize);
+  const hasMoreToLoad = displayedProducts.length < total;
   useEffect(() => {
-    if (currentResult && !currentResult.error && currentPage > totalPages) setCurrentPage(totalPages);
-  }, [currentResult, currentPage, totalPages]);
+    const sentinel = loadSentinel.current;
+    if (!sentinel || !hasMoreToLoad || currentResult?.error ||
+      displayedProducts.length < Math.min(pageSize, total)) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setVisibleMultiplier((prev) => prev + 1);
+    }, { rootMargin: '300px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMoreToLoad, currentResult?.error, displayedProducts.length, pageSize, total]);
 
   const handleSelectCategory = (slug: string) => {
     setSelectedCategorySlug(slug);
@@ -460,16 +484,6 @@ export const CatalogPage: React.FC = () => {
     setOnlyInStock(false);
     setSortBy('popular');
     setSearchParams({}, { replace: true });
-  };
-
-  const handleShowMore = () => {
-    setVisibleMultiplier((prev) => prev + 1);
-  };
-
-  const handlePageSelect = (page: number) => {
-    setVisibleMultiplier(1);
-    setCurrentPage(page);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const renderCategoryIcon = (iconName: string) => {
@@ -719,9 +733,7 @@ export const CatalogPage: React.FC = () => {
                 className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3.5 text-left hover:bg-brand-gold-light/30 dark:hover:bg-[#162923] transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-brand-gold-light dark:bg-[#1D352D] border border-brand-gold-border/60 flex items-center justify-center shrink-0">
-                    <Tag className="w-5 h-5 text-[#C89D54]" />
-                  </div>
+                  <DirectoryThumbnail kind="discount" />
                   <span className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">
                     {t('nav.specialDiscounts')}
                   </span>
@@ -739,9 +751,7 @@ export const CatalogPage: React.FC = () => {
                 className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3.5 text-left hover:bg-gray-50 dark:hover:bg-[#162923] transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-brand-green-light/70 dark:bg-[#162923] border border-brand-green/20 flex items-center justify-center shrink-0">
-                    <Sparkles className="w-5 h-5 text-[#C89D54]" />
-                  </div>
+                  <DirectoryThumbnail kind="new" />
                   <span className="text-sm font-bold text-gray-900 dark:text-gray-100 truncate">
                     {t('nav.newArrivals')}
                   </span>
@@ -772,9 +782,7 @@ export const CatalogPage: React.FC = () => {
                       className="w-full min-h-[58px] px-4 py-3 flex items-center justify-between gap-3.5 text-left hover:bg-gray-50 dark:hover:bg-[#162923] transition-colors"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-10 h-10 rounded-xl bg-brand-green-light/70 dark:bg-[#162923] border border-brand-green/20 flex items-center justify-center shrink-0">
-                          {renderCategoryIcon(category.iconName)}
-                        </div>
+                        <DirectoryThumbnail key={category.id} categoryId={category.id} categorySlug={category.slug} image={category.image} />
                         <div className="min-w-0">
                           <span className="text-sm font-bold text-gray-900 dark:text-gray-100 block truncate">
                             {locCat.name}
@@ -836,9 +844,7 @@ export const CatalogPage: React.FC = () => {
                 className="w-full min-h-[56px] px-4 py-3 flex items-center justify-between gap-3.5 text-left hover:bg-gray-50 dark:hover:bg-[#162923] transition-colors"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[#0F3D2E] text-[#C89D54] flex items-center justify-center shrink-0">
-                    <Grid className="w-5 h-5" />
-                  </div>
+                  <DirectoryThumbnail kind="all" />
                   <span className="text-sm font-extrabold text-brand-green truncate">
                     {t('nav.allProducts')}
                   </span>
@@ -973,62 +979,8 @@ export const CatalogPage: React.FC = () => {
                     ))}
                   </div>
 
-                  {(hasMoreToLoad || totalPages > 1) && (
-                    <div className="bg-white dark:bg-[#12211C] rounded-2xl border border-gray-200 dark:border-[#28453B] p-4 shadow-card flex flex-col sm:flex-row items-center justify-center gap-3">
-                      {hasMoreToLoad && (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          rightIcon={<ChevronDown className="w-4 h-4" />}
-                          onClick={handleShowMore}
-                        >
-                          {t('catalog.showMore')}
-                        </Button>
-                      )}
+                  {hasMoreToLoad && <div ref={loadSentinel} aria-hidden="true" className="h-px" />}
 
-                      {totalPages > 1 && (
-                        <div className="flex flex-wrap justify-center items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={currentPage <= 1}
-                            onClick={() => handlePageSelect(currentPage - 1)}
-                            className="p-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
-                            aria-label="Previous page"
-                          >
-                            <ChevronLeft className="w-4 h-4" />
-                          </button>
-
-                          {Array.from(
-                            { length: Math.min(5, totalPages) },
-                            (_, idx) => Math.max(1, Math.min(currentPage - 2, totalPages - 4)) + idx
-                          ).map((page) => (
-                            <button
-                              key={page}
-                              type="button"
-                              onClick={() => handlePageSelect(page)}
-                              className={`w-8 h-8 rounded-lg text-xs font-bold transition-colors ${
-                                currentPage === page
-                                  ? 'bg-[#0F3D2E] text-white'
-                                  : 'border border-gray-200 text-gray-700 hover:bg-gray-50'
-                              }`}
-                            >
-                              {page}
-                            </button>
-                          ))}
-
-                          <button
-                            type="button"
-                            disabled={currentPage >= totalPages}
-                            onClick={() => handlePageSelect(currentPage + 1)}
-                            className="p-2 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
-                            aria-label="Next page"
-                          >
-                            <ChevronRight className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </>
               ) : (
                 <EmptyState
