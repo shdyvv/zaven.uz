@@ -120,7 +120,7 @@ export const Modal: React.FC<ModalProps> = ({
         <div className="px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-b border-gray-200 dark:border-[#28453B] flex items-center justify-between gap-3 shrink-0">
           <h3
             id="modal-title"
-            className="text-sm sm:text-base font-extrabold text-gray-900 dark:text-gray-100 truncate"
+            className="min-w-0 break-words text-sm sm:text-base font-extrabold text-gray-900 dark:text-gray-100"
           >
             {title}
           </h3>
@@ -141,7 +141,7 @@ export const Modal: React.FC<ModalProps> = ({
 
         {/* Sticky Action Footer Inside Modal Frame */}
         {footer && (
-          <div className="relative z-20 px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-t border-gray-200 dark:border-[#28453B] flex items-center justify-end gap-2.5 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="relative z-20 px-4 py-3 sm:px-5 sm:py-3.5 bg-gray-50 dark:bg-[#162923] border-t border-gray-200 dark:border-[#28453B] flex flex-wrap items-center justify-end gap-2.5 shrink-0 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {footer}
           </div>
         )}
