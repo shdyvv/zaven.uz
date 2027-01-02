@@ -2447,6 +2447,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
     return newOrder;
   };
 
+  const notifyCustomerOrderStatus = async (orderNumber: string) => {
+    if (!isSupabaseConfigured || !supabase) return;
+    try {
+      const { data, error } = await supabase.functions.invoke('submit-order-receipt', {
+        body: { action: 'notify_customer_order_status', orderNumber },
+      });
+      if (error || data?.ok !== true) throw new Error('Telegram xabari yuborilmadi.');
+    } catch {
+      addToast({ type: 'warning', title: 'Telegram xabari yuborilmadi', description: 'Buyurtma holati saqlandi. Mijozga xabar yetib bormagan bo‘lishi mumkin.' });
+    }
+  };
+
   const reviewOrderReceipt: StoreContextType['reviewOrderReceipt'] = async (
     orderId, decision, reviewerEmail, reviewNote
   ) => {
@@ -2499,6 +2511,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       internalNotes: nextNotes,
       updatedAt: now,
     } : order));
+    if (decision === 'verified' && nextStatus !== target.status) void notifyCustomerOrderStatus(target.orderNumber);
     addToast({ type: decision === 'verified' ? 'success' : 'warning', title: decision === 'verified' ? 'Toʻlov cheki tasdiqlandi!' : 'Toʻlov cheki rad etildi', description: `Tekshiruvchi: ${reviewerEmail}` });
     return true;
   };
@@ -2619,6 +2632,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     }
     setOrders((prev) => prev.map((order) => order.id === orderId ? { ...order, status, internalNotes: updatedNotes, updatedAt: now } : order));
+    if (status !== target.status) void notifyCustomerOrderStatus(target.orderNumber);
     addToast({ type: 'success', title: 'Buyurtma holati yangilandi' });
     return true;
   };

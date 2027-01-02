@@ -382,7 +382,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const body = parsedBody as Record<string, unknown>;
-    if (body.action === 'retry_telegram_notification') {
+    if (body.action === 'retry_telegram_notification' || body.action === 'notify_customer_order_status') {
       const orderNumber = typeof body.orderNumber === 'string' ? body.orderNumber.trim() : '';
       if (!/^ZVN-[A-F0-9]{32}$/i.test(orderNumber)) {
         return jsonResponse(400, { ok: false, error: 'Buyurtma raqami noto‘g‘ri.' });
@@ -403,6 +403,40 @@ Deno.serve(async (req: Request) => {
       }
 
       const adminClient = createClient(supabaseUrl, serviceRoleKey);
+      if (body.action === 'notify_customer_order_status') {
+        const { data: order, error: lookupError } = await adminClient.from('orders')
+          .select('order_number,status,telegram_user_id')
+          .eq('order_number', orderNumber).eq('is_deleted', false).maybeSingle();
+        if (lookupError || !order) return jsonResponse(404, { ok: false, error: 'Buyurtma topilmadi.' });
+        if (!order.telegram_user_id) return jsonResponse(200, { ok: true, delivery: 'no_telegram' });
+        const messages: Record<string, [string, string]> = {
+          new: ['🛍 Yangi buyurtma', 'Buyurtmangiz qabul qilindi. Tez orada ma’lumot beramiz.'],
+          confirmed: ['✅ Buyurtma tasdiqlandi', 'Buyurtmangiz tasdiqlandi va keyingi bosqichga o‘tdi.'],
+          preparing: ['📦 Buyurtma tayyorlanmoqda', 'Buyurtmangiz yig‘ilmoqda va jo‘natishga tayyorlanmoqda.'],
+          shipped: ['🚚 Buyurtma yo‘lda', 'Buyurtmangiz yetkazib berishga chiqarildi.'],
+          delivered: ['🎉 Buyurtma yetkazildi', 'Xaridingiz uchun rahmat! ZAVEN do‘konini tanlaganingizdan mamnunmiz.'],
+          cancelled: ['❌ Buyurtma bekor qilindi', 'Buyurtmangiz bekor qilindi. Savollaringiz bo‘lsa, do‘kon bilan bog‘laning.'],
+        };
+        const message = messages[String(order.status)];
+        if (!message) return jsonResponse(400, { ok: false, error: 'Buyurtma holati noma’lum.' });
+        const token = Deno.env.get('TELEGRAM_BOT_TOKEN');
+        if (!token) return jsonResponse(503, { ok: false, error: 'Telegram sozlanmagan.' });
+        try {
+          const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: String(order.telegram_user_id),
+              text: `ZAVEN · ${message[0]}\n\nBuyurtma #${order.order_number}\n${message[1]}`,
+            }),
+          });
+          const result = await response.json().catch(() => null);
+          if (!response.ok || result?.ok !== true) return jsonResponse(502, { ok: false, error: 'Telegram xabari yetkazilmadi.' });
+          return jsonResponse(200, { ok: true, delivery: 'sent' });
+        } catch {
+          return jsonResponse(502, { ok: false, error: 'Telegram bilan aloqa amalga oshmadi.' });
+        }
+      }
       const { data: row, error: orderError } = await adminClient.from('orders')
         .select('id,order_number,customer_name,customer_phone,region,district,address,payment_method_label,total_amount,items')
         .eq('order_number', orderNumber).eq('is_deleted', false).maybeSingle();
